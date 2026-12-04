@@ -22,12 +22,14 @@ from app.channels.handlers import ChannelHandlers
 from app.config import get_settings
 from app.auth import require_org_member, require_roles
 from app.crm_schemas import LeadCreate, LeadUpdate, TaskCreate
-from app.integrations.providers import DeepgramSTT, GenericCalendarAdapter, TwilioProvider
+from app.integrations.providers import DeepgramSTT, GenericCalendarAdapter, ProviderConfigurationError, TwilioProvider
 from app.schemas import ContactLinkRequest, InboundMessage, InboundResponse
 from app.services.crm import CRMService
-from app.services.db import DatabaseEngine, database_org_context
+from app.services.db import DatabaseEngine, database_org_context, database_public_ingress_context
 from app.services.knowledge_base import LocalKnowledgeBase
 from app.services.store import ConversationStore
+
+DEFAULT_ORGANIZATION_ID = "00000000-0000-4000-8000-000000000001"
 
 settings = get_settings()
 database_engine = DatabaseEngine(database_url=settings.database_url, database_path=settings.database_file)
@@ -144,20 +146,57 @@ async def crm_dashboard():
 # Shared AI channel handlers: all three channels use the same graph and customer history.
 
 
-async def _handle_public_channel(channel: str, payload: InboundMessage):
-    """Resolve the public portal slug before writing a new conversation to its tenant."""
-    organization_id = None
-    if payload.organization_slug:
-        with database_engine.connect() as conn:
-            organization = conn.execute("SELECT id FROM public.organizations WHERE slug = ?", (payload.organization_slug,)).fetchone()
-        if not organization:
-            raise HTTPException(status_code=404, detail="Organization workspace not found")
-        organization_id = str(organization["id"])
-    token = database_org_context.set(organization_id)
+async def _handle_server_channel(channel: str, payload: InboundMessage, organization_id: str):
+    """Run a trusted public/provider event inside one server-resolved tenant."""
+    org_token = database_org_context.set(organization_id)
+    ingress_token = database_public_ingress_context.set(True)
     try:
         return await handlers.handle(channel, payload)
     finally:
-        database_org_context.reset(token)
+        database_public_ingress_context.reset(ingress_token)
+        database_org_context.reset(org_token)
+
+
+def _valid_channel_sender(channel: str, sender: str) -> bool:
+    value = (sender or "").strip()
+    if channel == "email":
+        return bool(re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", value))
+    digits = re.sub(r"\\D", "", value)
+    return 7 <= len(digits) <= 15
+
+
+async def _handle_public_channel(
+    channel: str,
+    payload: InboundMessage,
+    *,
+    trusted_provider_event: bool = False,
+):
+    """Process a public enquiry only for a known, active tenant.
+
+    Customer-controlled browser IDs are never trusted. Provider event IDs are
+    retained only when this function is called by a token-authenticated webhook.
+    """
+    if not payload.organization_slug:
+        raise HTTPException(status_code=422, detail="organization_slug is required")
+    if not _valid_channel_sender(channel, payload.sender):
+        raise HTTPException(status_code=422, detail="A valid sender email or phone number is required")
+
+    with database_engine.connect() as conn:
+        organization = conn.execute(
+            "SELECT id, status FROM public.organizations WHERE slug = ?",
+            (payload.organization_slug,),
+        ).fetchone()
+    if not organization:
+        raise HTTPException(status_code=404, detail="Organization workspace not found")
+    if organization.get("status") != "active":
+        raise HTTPException(status_code=403, detail="This organization workspace is not active")
+
+    safe_payload = payload.model_copy(update={
+        "customer_id": None,
+        "conversation_id": None,
+        "external_message_id": payload.external_message_id if trusted_provider_event else None,
+    })
+    return await _handle_server_channel(channel, safe_payload, str(organization["id"]))
 
 @app.post("/api/v1/channels/sms/inbound", response_model=InboundResponse)
 async def sms_inbound(payload: InboundMessage):
@@ -193,6 +232,8 @@ async def voice_transcribe(file: UploadFile = File(...)):
         raise HTTPException(status_code=413, detail="Audio must be non-empty and no larger than 25 MB")
     try:
         return await deepgram_provider.transcribe(content, file.content_type or "application/octet-stream")
+    except ProviderConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Speech transcription failed: {exc}") from exc
 
@@ -319,33 +360,35 @@ async def knowledge_search(q: str = Query(..., min_length=2, max_length=1000), t
 async def twilio_sms_webhook(request: Request):
     form = await request.form()
     data = {key: str(value) for key, value in form.items()}
-    if settings.twilio_auth_token:
-        signature = request.headers.get("X-Twilio-Signature")
-        if settings.public_base_url:
-            webhook_url = settings.public_base_url.rstrip("/") + request.url.path
-            if request.url.query:
-                webhook_url += "?" + request.url.query
-        else:
-            webhook_url = str(request.url)
-        if not twilio_provider.validate_webhook(webhook_url, data, signature):
-            raise HTTPException(status_code=403, detail="Invalid Twilio webhook signature")
+    if not settings.twilio_auth_token:
+        raise HTTPException(status_code=503, detail="Twilio webhook is disabled until TWILIO_AUTH_TOKEN is configured")
+    signature = request.headers.get("X-Twilio-Signature")
+    if settings.public_base_url:
+        webhook_url = settings.public_base_url.rstrip("/") + request.url.path
+        if request.url.query:
+            webhook_url += "?" + request.url.query
+    else:
+        webhook_url = str(request.url)
+    if not twilio_provider.validate_webhook(webhook_url, data, signature):
+        raise HTTPException(status_code=403, detail="Invalid Twilio webhook signature")
     sender = data.get("From", "")
     body = data.get("Body", "")
-    if not sender or not body:
-        raise HTTPException(status_code=422, detail="Twilio webhook is missing From or Body")
+    if not sender or not body or not _valid_channel_sender("sms", sender):
+        raise HTTPException(status_code=422, detail="Twilio webhook is missing a valid From number or Body")
     payload = InboundMessage(sender=sender, text=body, external_message_id=data.get("MessageSid"))
-    result = await handlers.handle("sms", payload)
+    result = await _handle_server_channel("sms", payload, DEFAULT_ORGANIZATION_ID)
     # External SMS delivery is handled by the opt-in Twilio REST adapter; return valid empty TwiML.
     return Response(content="<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response></Response>", media_type="application/xml")
 
 
 @app.post("/api/v1/webhooks/email/inbound", response_model=InboundResponse)
 async def email_webhook(payload: InboundMessage, authorization: str | None = Header(default=None)):
-    if settings.inbound_webhook_token:
-        expected = f"Bearer {settings.inbound_webhook_token}"
-        if authorization != expected:
-            raise HTTPException(status_code=403, detail="Invalid inbound webhook token")
-    return await _handle_public_channel("email", payload)
+    if not settings.inbound_webhook_token:
+        raise HTTPException(status_code=503, detail="Inbound email webhook is disabled until INBOUND_WEBHOOK_TOKEN is configured")
+    expected = f"Bearer {settings.inbound_webhook_token}"
+    if not hmac.compare_digest(authorization or "", expected):
+        raise HTTPException(status_code=403, detail="Invalid inbound email webhook token")
+    return await _handle_public_channel("email", payload, trusted_provider_event=True)
 
 
 @app.post("/api/v1/webhooks/brevo/inbound")
@@ -419,8 +462,13 @@ async def brevo_inbound_webhook(request: Request):
             external_message_id=item.get("MessageId"),
         )
 
-        # Uses ELISE's existing customer, conversation and AI workflow.
-        result = await handlers.handle("email", inbound_message)
+        if not _valid_channel_sender("email", sender):
+            skipped += 1
+            continue
+
+        # Provider account currently maps to the default tenant. Configure an
+        # explicit account-to-tenant mapping before enabling multiple dealers.
+        result = await _handle_server_channel("email", inbound_message, DEFAULT_ORGANIZATION_ID)
 
         results.append({
             "message_id": item.get("MessageId"),

@@ -12,6 +12,7 @@ import json
 
 database_auth_context: ContextVar[dict | None] = ContextVar("database_auth_context", default=None)
 database_org_context: ContextVar[str | None] = ContextVar("database_org_context", default=None)
+database_public_ingress_context: ContextVar[bool] = ContextVar("database_public_ingress_context", default=False)
 import shutil
 import sqlite3
 from contextlib import contextmanager
@@ -144,8 +145,12 @@ class DatabaseEngine:
         if self.dialect == "postgresql":
             org_id = database_org_context.get()
             if org_id:
+                # Public portal/provider ingress runs as the restricted authenticated
+                # role and is admitted only by tenant-scoped ingress RLS policies.
                 raw.exec_driver_sql("SET LOCAL ROLE authenticated")
                 raw.exec_driver_sql("SELECT set_config('app.current_organization_id', %s, true)", (org_id,))
+                if database_public_ingress_context.get():
+                    raw.exec_driver_sql("SELECT set_config('app.public_ingress', 'true', true)")
             if context:
                 # Apply caller identity so PostgreSQL RLS evaluates auth.uid() on every query.
                 raw.exec_driver_sql("SET LOCAL ROLE authenticated")

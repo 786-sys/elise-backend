@@ -33,13 +33,10 @@ class TwilioProvider:
             f"Accounts/{self.settings.twilio_account_sid}/Messages.json"
         )
     
-        # Twilio Trial-approved predefined message template
-        trial_template = "sms_appointment_reminders"
-    
         payload = {
             "To": to,
             "From": self.settings.twilio_phone_number,
-            "Body": trial_template,
+            "Body": body,
         }
     
         async with httpx.AsyncClient(timeout=20) as client:
