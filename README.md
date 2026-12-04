@@ -2,7 +2,7 @@
 
 Elise AI is a local-first implementation of the supplied 7-page Replicant Platform blueprint. It keeps the original property-management CRM dashboard and fictional demo records, then extends the starter with a shared conversation store, a four-role agent workflow, document retrieval, and credential-gated communication/provider adapters.
 
-> **Implementation status:** this is an integrated development MVP with Supabase Auth and organization-scoped authorization code. A production deployment still requires real-user end-to-end testing, provider credentials, monitoring and operational security review. The local CRM and SQLite path work without external credentials. Supabase, Groq, Twilio, Deepgram, Edge TTS, Brevo, Gmail polling, Redis and generic external CRM/calendar adapters activate only when configured. See [Known limitations](#known-limitations) before using it with real customers.
+> **Deployment status (2026-12-04):** ELISE is deployed as a validated demo/staging environment: React portal on Vercel, FastAPI on Render, and PostgreSQL/Auth on Supabase. The latest backend/frontend commit passed CI (23 backend tests and the Vite production build). Live checks verified the public inventory, tenant-scoped inbound enquiry workflow, CRM-backed property answers, and restricted CORS. This is not yet a customer-production rollout: real signup/email delivery, multiple dealer onboarding, provider accounts, durable voice storage, abuse controls and operational monitoring still need owner-side setup. The hosted inventory is fictional demo data. See [Known limitations](#known-limitations) and [VERIFICATION_STATUS.md](VERIFICATION_STATUS.md).
 
 ## 1. What's in this build
 
@@ -288,8 +288,8 @@ npm run dev
 
 Open `http://127.0.0.1:5173` for the customer portal or `http://127.0.0.1:5173/dealer` for the dealer workspace. See `frontend/README.md` for the channel flow and setup details.
 
-The UI previews multiple organization workspaces, but the current backend remains single-tenant/shared. Do not treat the organization switcher as a security boundary or use it for live data belonging to multiple dealers. Backend tenant isolation, authentication/authorization and Supabase RLS are required before a real multi-organization rollout.
+The current UI is configured for the `elise-demo` workspace and does not include a full workspace switcher or invitation-management screen. The backend enforces Supabase JWT membership checks and organization-scoped PostgreSQL RLS, and the public enquiry path resolves an active organization server-side. A two-real-organization end-to-end test is still required before onboarding multiple live dealers.
 
 
 ## Supabase Auth and multi-tenant access
-See [AUTH_SETUP.md](AUTH_SETUP.md) for the new Supabase signup/login flow, FastAPI JWT verification, organization membership, RLS migration, and safe setup sequence. Apply migration `0004_supabase_auth_multi_tenant.sql` only after backing up your database.
+See [AUTH_SETUP.md](AUTH_SETUP.md) for the deployed Supabase signup/login flow, FastAPI JWT verification, organization membership, RLS and the one remaining Auth URL configuration check. The six project migrations listed in [VERIFICATION_STATUS.md](VERIFICATION_STATUS.md) are already applied to the connected Supabase project; do not blindly reapply them.
