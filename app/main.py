@@ -104,9 +104,15 @@ app.add_middleware(
         ).split(",")
         if origin.strip()
     ],
+    # Permit the canonical production hostname and only this Vercel project's
+    # deployment aliases. Do not broadly trust arbitrary *.vercel.app origins.
+    allow_origin_regex=(
+        r"^https://(?:elise-ai-frontend\\.vercel\\.app|"
+        r"elise-ai-frontend(?:-[a-z0-9]+)?-2023tahasayyed-4050s-projects\\.vercel\\.app)$"
+    ),
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-Twilio-Signature"],
+    allow_headers=["*"],
 )
 
 
