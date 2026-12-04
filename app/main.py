@@ -93,6 +93,15 @@ app = FastAPI(
     version="1.0.0",
     description="Shared multi-channel receptionist with four-agent orchestration, CRM demo, RAG and provider adapters.",
     lifespan=lifespan,
+    # The deployed MVP uses Render's application logs. Disable native FastAPI
+    # OpenTelemetry until a compatible provider/exporter is explicitly configured.
+    telemetry={
+        "tracing": False,
+        "metrics": False,
+        "logs": False,
+        "operation_spans": False,
+        "auto_configure": False,
+    },
 )
 app.add_middleware(
     CORSMiddleware,
