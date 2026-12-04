@@ -38,8 +38,8 @@ class IntentParserRAGAgent:
         lower = text.lower()
         booking_change = any(term in lower for term in ("cancel", "reschedule", "change my visit", "change appointment"))
         booking_negated = bool(re.search(
-            r"\b(?:do not|don't|dont|do not want to|don't want to|dont want to|"
-            r"not looking to|not interested in|no need to)\s+(?:book|schedule|arrange|make)\b"
+            r"\b(?:do not want to|don't want to|dont want to|do not need to|don't need to|dont need to|"
+            r"do not|don't|dont|not looking to|not interested in|no need to)\s+(?:book|schedule|arrange|make)\b"
             r"|\bno\s+(?:booking|appointment)\b"
             r"|\bnot\s+(?:booking|scheduling)\b",
             lower,
