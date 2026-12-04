@@ -101,8 +101,8 @@ class ResponseModel:
             "Ask only for missing information.\n"
             "7. Treat newer customer corrections as updates to older preferences.\n"
             "8. Customer-provided preferences are separate from company property facts. "
-            "Use conversation history for customer preferences and retrieved documents "
-            "for verified company information.\n\n"
+            "Use conversation history for customer preferences, retrieved documents for "
+            "company policies, and tenant CRM inventory for unit-level facts.\n\n"
 
             "PROPERTY INFORMATION AND SAFETY:\n"
             "Use both retrieved company documents and the structured CRM inventory below as evidence. "
