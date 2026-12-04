@@ -74,6 +74,24 @@ class TestWorkflow(unittest.TestCase):
             ))
             store.database_engine.dispose()
 
+    def test_fallback_prefers_matching_inventory_over_generic_preferences(self):
+        response = ResponseModel.fallback({
+            "intent": "property_question",
+            "customer_preferences": {"preferred_locality": "Powai", "preferred_bedrooms": 2},
+            "inventory_context": [{
+                "property_name": "Harborline Heights",
+                "locality": "Powai",
+                "units": [{
+                    "bedrooms": 2,
+                    "monthly_rent_inr": 48500,
+                    "availability": "available",
+                }],
+            }],
+        })
+        self.assertIn("Harborline Heights", response)
+        self.assertIn("48,500", response)
+        self.assertIn("available", response)
+
     def test_system_prompt_includes_tenant_crm_inventory_evidence(self):
         prompt = ResponseModel.system_prompt({
             "channel": "sms",

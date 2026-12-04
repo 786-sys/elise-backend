@@ -148,6 +148,21 @@ class ResponseModel:
             if action.get("status") == "unavailable":
                 return f"That time ({action['starts_at']}) is already booked. Please suggest another date and time."
             return "I can help schedule a visit. What date and time would suit you? Please use YYYY-MM-DD HH:MM."
+        inventory = state.get("inventory_context") or []
+        if intent == "property_question" and inventory:
+            details = []
+            for prop in inventory:
+                for unit in prop.get("units", []):
+                    rent = unit.get("monthly_rent_inr")
+                    status = unit.get("availability")
+                    if rent is not None:
+                        details.append(
+                            f"{prop.get('property_name')} ({prop.get('locality')}): "
+                            f"{unit.get('bedrooms')} BHK, ₹{int(rent):,}/month, "
+                            f"listed {status}"
+                        )
+            if details:
+                return "The tenant CRM currently lists: " + "; ".join(details[:5]) + ". Availability can change."
         preferences = state.get("customer_preferences") or {}
         if intent == "property_question" and preferences:
             details = []
@@ -173,21 +188,6 @@ class ResponseModel:
                     + ", ".join(details)
                     + ". Would you like to update any of these preferences?"
                 )
-        inventory = state.get("inventory_context") or []
-        if intent == "property_question" and inventory:
-            details = []
-            for prop in inventory:
-                for unit in prop.get("units", []):
-                    rent = unit.get("monthly_rent_inr")
-                    status = unit.get("availability")
-                    if rent is not None:
-                        details.append(
-                            f"{prop.get('property_name')} ({prop.get('locality')}): "
-                            f"{unit.get('bedrooms')} BHK, ₹{int(rent):,}/month, "
-                            f"listed {status}"
-                        )
-            if details:
-                return "The tenant CRM currently lists: " + "; ".join(details[:5]) + ". Availability can change."
         if state.get("knowledge"):
             evidence = state["knowledge"][0]
             return f"I found this in {evidence['source']}: {evidence['text']}"
