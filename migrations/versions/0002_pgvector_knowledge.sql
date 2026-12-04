@@ -1,0 +1,2 @@
+-- Version 0002: enable pgvector and create the 384-dimensional knowledge chunk store.
+-- Run sql/supabase_schema.sql to apply the complete, idempotent schema.

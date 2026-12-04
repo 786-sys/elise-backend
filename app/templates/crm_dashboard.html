@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Elise AI · Property CRM</title>
+  <style>
+    :root{--bg:#f4f6fb;--panel:#fff;--ink:#172033;--muted:#68738a;--line:#e8ecf3;--nav:#101b32;--blue:#4361ee;--blue-soft:#eef1ff;--green:#12866a;--amber:#aa6b10;--red:#bd4c55;--shadow:0 8px 28px rgba(23,32,51,.06)}
+    *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 Inter,Segoe UI,Arial,sans-serif}button,input,select{font:inherit}.shell{min-height:100vh;display:grid;grid-template-columns:238px 1fr}.sidebar{background:var(--nav);color:#fff;padding:25px 18px;display:flex;flex-direction:column;gap:25px}.brand{display:flex;align-items:center;gap:11px;font-weight:750;font-size:17px}.brandmark{width:36px;height:36px;border-radius:12px;background:linear-gradient(135deg,#6379ff,#23b5a6);display:grid;place-items:center;font-weight:800}.workspace{font-size:11px;letter-spacing:.12em;color:#8290aa;text-transform:uppercase;margin:10px 10px 0}.nav{display:grid;gap:6px}.nav a{color:#c3ccda;text-decoration:none;padding:11px 12px;border-radius:10px;display:flex;gap:11px;align-items:center}.nav a.active,.nav a:hover{background:#23314e;color:#fff}.navicon{width:18px;text-align:center}.sidebar-foot{margin-top:auto;padding:13px;border:1px solid #2c3a57;border-radius:12px;color:#aebbd0;font-size:12px}.main{padding:28px 32px;min-width:0;max-width:1600px;width:100%;margin:auto}.top{display:flex;justify-content:space-between;align-items:flex-start;gap:15px;margin-bottom:24px}.eyebrow{color:var(--blue);font-weight:700;font-size:11px;letter-spacing:.11em;text-transform:uppercase}.top h1{margin:5px 0 4px;font-size:27px;letter-spacing:-.03em}.sub{color:var(--muted)}.topright{display:flex;gap:10px;align-items:center}.primary{border:0;background:var(--blue);color:#fff;padding:9px 13px;border-radius:9px;font-weight:700;cursor:pointer}.primary:hover{filter:brightness(.96)}.stage-select{border:1px solid var(--line);border-radius:8px;padding:5px 7px;background:#fff;font-size:11px;color:var(--ink)}dialog{border:0;border-radius:16px;padding:0;width:min(560px,calc(100vw - 28px));box-shadow:0 20px 70px rgba(15,23,42,.25)}dialog::backdrop{background:rgba(15,23,42,.42)}.modal-head{padding:18px 20px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center}.modal-body{padding:18px 20px;display:grid;grid-template-columns:1fr 1fr;gap:12px}.field{display:grid;gap:5px}.field.full{grid-column:1/-1}.field label{font-size:11px;color:var(--muted);font-weight:700}.field input,.field select{border:1px solid var(--line);border-radius:8px;padding:10px;width:100%}.modal-actions{padding:14px 20px;border-top:1px solid var(--line);display:flex;justify-content:flex-end;gap:8px}.secondary{border:1px solid var(--line);background:white;padding:9px 13px;border-radius:9px;cursor:pointer}.demo{background:#fff6e8;border:1px solid #f5e1bd;color:#8b5a10;padding:7px 10px;border-radius:999px;font-size:11px;font-weight:700}.avatar{width:36px;height:36px;border-radius:50%;background:#e8ebff;color:#4554b5;font-weight:700;display:grid;place-items:center}.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:18px}.card{background:var(--panel);border:1px solid var(--line);border-radius:15px;box-shadow:var(--shadow)}.kpi{padding:17px 18px}.kpi-label{color:var(--muted);font-size:12px}.kpi-value{font-size:27px;font-weight:750;margin:8px 0 4px;letter-spacing:-.03em}.kpi-note{font-size:11px;color:var(--muted)}.kpi-icon{float:right;width:34px;height:34px;border-radius:10px;display:grid;place-items:center;background:var(--blue-soft);color:var(--blue);font-size:17px}.grid-main{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(300px,.85fr);gap:16px;margin-bottom:16px}.panel{padding:18px}.panel-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:16px}.panel h2{font-size:15px;margin:0}.panel-link{color:var(--blue);font-size:12px;text-decoration:none;font-weight:650}.pipeline{display:grid;grid-template-columns:repeat(7,minmax(68px,1fr));gap:7px}.stage{background:#f6f7fb;border-radius:10px;padding:10px 8px;min-width:0}.stage-name{font-size:10px;color:var(--muted);text-transform:capitalize;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.stage-count{font-size:21px;font-weight:750;margin-top:7px}.bar{height:4px;background:#e3e7f0;border-radius:4px;margin-top:8px;overflow:hidden}.bar span{display:block;height:100%;background:var(--blue);border-radius:4px}.side-stats{display:grid;grid-template-columns:1fr 1fr;gap:10px}.mini{padding:13px;background:#f7f8fc;border-radius:11px}.mini strong{font-size:21px;display:block}.mini span{font-size:11px;color:var(--muted)}.table-tools{display:flex;gap:8px;align-items:center}.control{border:1px solid var(--line);background:#fff;border-radius:9px;padding:9px 11px;color:var(--ink);outline:none}.control:focus{border-color:#9aa8ff;box-shadow:0 0 0 3px #eef1ff}.search{width:235px}.table-wrap{overflow:auto}table{border-collapse:collapse;width:100%;min-width:680px}th{text-align:left;color:#8490a5;font-size:10px;letter-spacing:.08em;text-transform:uppercase;font-weight:700;padding:11px 9px;border-bottom:1px solid var(--line)}td{padding:13px 9px;border-bottom:1px solid #f0f2f7;font-size:12px;white-space:nowrap}tbody tr:last-child td{border-bottom:0}.person{font-weight:700}.small{font-size:10px;color:var(--muted);margin-top:3px}.pill{padding:4px 8px;border-radius:99px;font-size:10px;font-weight:700;text-transform:capitalize;display:inline-block;background:#f1f3f8;color:#606d82}.pill.high,.pill.qualified,.pill.won{background:#e8f7f1;color:#127453}.pill.medium,.pill.proposal,.pill.negotiation{background:#fff4e3;color:#98620d}.pill.low,.pill.lost{background:#fbecee;color:#ac4650}.pill.new,.pill.contacted,.pill.tour_scheduled{background:#edf0ff;color:#4c5bc0}.lower{display:grid;grid-template-columns:1.1fr .9fr;gap:16px}.list{display:grid;gap:0}.list-item{display:flex;align-items:flex-start;gap:11px;padding:11px 0;border-bottom:1px solid #f0f2f7}.list-item:last-child{border:0}.dot{width:31px;height:31px;flex:0 0 31px;border-radius:10px;background:#edf0ff;color:var(--blue);display:grid;place-items:center}.item-title{font-size:12px;font-weight:700}.item-sub{font-size:11px;color:var(--muted);margin-top:3px}.item-right{margin-left:auto;text-align:right;font-size:10px;color:var(--muted);white-space:nowrap}.property-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.property{background:#f8f9fc;border:1px solid #edf0f6;border-radius:11px;padding:12px}.property strong{font-size:12px}.property p{font-size:10px;color:var(--muted);margin:4px 0 9px}.property-foot{display:flex;justify-content:space-between;font-size:10px}.green{color:var(--green);font-weight:700}.empty{padding:24px;text-align:center;color:var(--muted)}.toast{position:fixed;bottom:20px;right:20px;background:#15233d;color:#fff;padding:12px 16px;border-radius:10px;box-shadow:var(--shadow);display:none}.footer{text-align:center;color:#9aa3b3;font-size:10px;padding:18px}
+    @media(max-width:1100px){.kpis{grid-template-columns:repeat(2,1fr)}.grid-main,.lower{grid-template-columns:1fr}.pipeline{grid-template-columns:repeat(4,1fr)}}@media(max-width:720px){.shell{grid-template-columns:1fr}.sidebar{padding:14px 16px;gap:12px}.workspace,.sidebar-foot{display:none}.nav{grid-template-columns:repeat(4,1fr)}.nav a{justify-content:center;padding:9px 5px;font-size:11px}.nav a span:last-child{display:none}.main{padding:20px 14px}.top{align-items:center}.top h1{font-size:22px}.topright .demo{display:none}.kpis{gap:9px}.kpi{padding:13px}.kpi-value{font-size:23px}.search{width:150px}.table-tools{flex-wrap:wrap}.property-grid{grid-template-columns:1fr}.pipeline{grid-template-columns:repeat(2,1fr)}}
+  </style>
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><div class="brandmark">E</div><div>elise <span style="font-weight:400;color:#9dacbf">AI</span></div></div>
+    <div><div class="workspace">Workspace</div><nav class="nav"><a class="active" href="/crm"><span class="navicon">▦</span><span>Overview</span></a><a href="#leads"><span class="navicon">♙</span><span>Leads</span></a><a href="#properties"><span class="navicon">⌂</span><span>Properties</span></a><a href="#appointments"><span class="navicon">◷</span><span>Appointments</span></a></nav></div>
+    <div class="sidebar-foot"><strong style="color:#fff">Demo workspace</strong><br/>Harborline Residential<br/><span style="color:#8290aa">Fictional sample data · local only</span></div>
+  </aside>
+  <main class="main">
+    <header class="top"><div><div class="eyebrow">Leasing operations</div><h1>CRM Overview</h1><div class="sub">Manage prospects, property tours and follow-ups from one workspace.</div></div><div class="topright"><span class="demo">DEMO DATA</span><button class="primary" id="newLeadBtn">+ New lead</button><div class="avatar">PN</div></div></header>
+    <section class="kpis" id="kpis">
+      <div class="card kpi"><span class="kpi-icon">♙</span><div class="kpi-label">Total leads</div><div class="kpi-value" id="totalLeads">—</div><div class="kpi-note">All CRM prospects</div></div>
+      <div class="card kpi"><span class="kpi-icon">✦</span><div class="kpi-label">Active pipeline</div><div class="kpi-value" id="activeLeads">—</div><div class="kpi-note">Contacted through negotiation</div></div>
+      <div class="card kpi"><span class="kpi-icon">⌂</span><div class="kpi-label">Available units</div><div class="kpi-value" id="availableUnits">—</div><div class="kpi-note" id="unitNote">Across managed properties</div></div>
+      <div class="card kpi"><span class="kpi-icon">◷</span><div class="kpi-label">Upcoming tours</div><div class="kpi-value" id="upcomingAppointments">—</div><div class="kpi-note" id="taskNote">Open follow-up tasks</div></div>
+    </section>
+    <section class="grid-main">
+      <div class="card panel"><div class="panel-head"><h2>Lead pipeline</h2><a class="panel-link" href="#leads">View leads →</a></div><div class="pipeline" id="pipeline"><div class="empty">Loading pipeline…</div></div></div>
+      <div class="card panel"><div class="panel-head"><h2>Leasing snapshot</h2><span class="panel-link">Portfolio</span></div><div class="side-stats"><div class="mini"><strong id="newLeads">—</strong><span>New leads</span></div><div class="mini"><strong id="wonLeads">—</strong><span>Won leases</span></div><div class="mini"><strong id="totalUnits">—</strong><span>Total units</span></div><div class="mini"><strong id="openTasks">—</strong><span>Open tasks</span></div></div></div>
+    </section>
+    <section class="card panel" id="leads" style="margin-bottom:16px"><div class="panel-head"><div><h2>Leads & contacts</h2><div class="small">Customer records updated by both CRM users and Elise AI channel workflows.</div></div><div class="table-tools"><input class="control search" id="search" placeholder="Search name, phone, locality…"/><select class="control" id="stageFilter"><option value="">All stages</option><option>new</option><option>contacted</option><option>qualified</option><option>tour_scheduled</option><option>proposal</option><option>negotiation</option><option>won</option><option>lost</option></select></div></div><div class="table-wrap"><table><thead><tr><th>Contact</th><th>Requirement</th><th>Locality</th><th>Lead stage</th><th>Priority</th><th>Assigned to</th><th>Score</th></tr></thead><tbody id="leadRows"><tr><td colspan="7" class="empty">Loading leads…</td></tr></tbody></table></div></section>
+    <section class="lower">
+      <div class="card panel"><div class="panel-head"><h2>Property portfolio</h2><a class="panel-link" href="#properties">Inventory</a></div><div class="property-grid" id="propertyGrid"><div class="empty">Loading properties…</div></div></div>
+      <div class="card panel" id="appointments"><div class="panel-head"><h2>Upcoming property tours</h2><span class="panel-link">Calendar</span></div><div class="list" id="appointmentList"><div class="empty">Loading appointments…</div></div></div>
+    </section>
+    <div class="footer">Elise AI local CRM demo · All contacts, properties and activity records are fictional.</div>
+  </main>
+</div>
+<div class="toast" id="toast"></div>
+<dialog id="leadDialog">
+  <form id="leadForm">
+    <div class="modal-head"><div><strong> Create a lead</strong><div class="small">Add a fictional or test prospect to the local CRM.</div></div><button type="button" class="secondary" id="closeLead">✕</button></div>
+    <div class="modal-body">
+      <div class="field"><label>Full name *</label><input name="full_name" required minlength="2" placeholder="e.g. Neha Kapoor"></div>
+      <div class="field"><label>Email</label><input name="email" type="email" placeholder="name@example.com"></div>
+      <div class="field"><label>Phone</label><input name="phone" placeholder="+91…"></div>
+      <div class="field"><label>Preferred locality</label><input name="preferred_locality" placeholder="Powai, Chembur…"></div>
+      <div class="field"><label>Bedrooms</label><select name="preferred_bedrooms"><option value="">Not specified</option><option value="1">1 BHK</option><option value="2">2 BHK</option><option value="3">3 BHK</option><option value="4">4 BHK</option></select></div>
+      <div class="field"><label>Lead source</label><select name="source"><option>Website enquiry</option><option>Property portal</option><option>Referral</option><option>Walk-in</option><option>Social campaign</option><option>AI inbound</option></select></div>
+      <div class="field"><label>Minimum monthly budget (₹)</label><input name="budget_min" type="number" min="0" placeholder="30000"></div>
+      <div class="field"><label>Maximum monthly budget (₹)</label><input name="budget_max" type="number" min="0" placeholder="45000"></div>
+      <div class="field"><label>Priority</label><select name="priority"><option>medium</option><option>high</option><option>low</option></select></div>
+      <div class="field"><label>Assigned to</label><select name="assigned_to"><option>Unassigned</option><option>Priya Nair</option><option>Rahul Menon</option><option>Sana Contractor</option></select></div>
+      <div class="field full"><label>Notes</label><input name="notes" placeholder="Requirements, move-in timeline, preferences…"></div>
+    </div>
+    <div class="modal-actions"><button type="button" class="secondary" id="cancelLead">Cancel</button><button type="submit" class="primary">Create lead</button></div>
+  </form>
+</dialog>
+<script>
+const money = n => '₹' + Number(n||0).toLocaleString('en-IN');
+const dateLabel = s => { if(!s) return ''; const d=new Date(s); return d.toLocaleString('en-IN',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}); };
+const esc = s => String(s ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function badge(value){return `<span class="pill ${esc(value)}">${esc(String(value||'').replaceAll('_',' '))}</span>`}
+async function get(url){const r=await fetch(url);if(!r.ok)throw new Error('Request failed: '+url);return r.json()}
+async function loadDashboard(){
+  const d=await get('/api/v1/crm/dashboard'),k=d.kpis;
+  document.getElementById('totalLeads').textContent=k.total_leads;
+  document.getElementById('activeLeads').textContent=k.active_leads;
+  document.getElementById('availableUnits').textContent=k.available_units;
+  document.getElementById('upcomingAppointments').textContent=k.upcoming_appointments;
+  document.getElementById('unitNote').textContent=`Out of ${k.total_units} managed units`;
+  document.getElementById('taskNote').textContent=`${k.open_tasks} open follow-up tasks`;
+  document.getElementById('newLeads').textContent=k.new_leads;
+  document.getElementById('wonLeads').textContent=k.won_leads;
+  document.getElementById('totalUnits').textContent=k.total_units;
+  document.getElementById('openTasks').textContent=k.open_tasks;
+  const stages=['new','contacted','qualified','tour_scheduled','proposal','negotiation','won','lost'];
+  const counts=Object.fromEntries(d.pipeline.map(x=>[x.stage,x.count]));
+  const max=Math.max(1,...Object.values(counts));
+  document.getElementById('pipeline').innerHTML=stages.map(s=>`<div class="stage"><div class="stage-name">${s.replaceAll('_',' ')}</div><div class="stage-count">${counts[s]||0}</div><div class="bar"><span style="width:${(counts[s]||0)/max*100}%"></span></div></div>`).join('');
+}
+async function loadLeads(){
+  const q=document.getElementById('search').value.trim(),stage=document.getElementById('stageFilter').value;
+  const params=new URLSearchParams();if(q)params.set('search',q);if(stage)params.set('stage',stage);
+  const data=await get('/api/v1/crm/leads?'+params.toString());
+  document.getElementById('leadRows').innerHTML=data.items.length?data.items.map(l=>`<tr><td><div class="person">${esc(l.full_name)}</div><div class="small">${esc(l.email||l.phone||'No contact')} · ${esc(l.phone||'')}</div></td><td>${l.preferred_bedrooms?l.preferred_bedrooms+' BHK':'—'}<div class="small">${l.budget_min?money(l.budget_min)+'–'+money(l.budget_max):'Budget not specified'}</div></td><td>${esc(l.preferred_locality||'—')}</td><td><select class="stage-select" data-customer="${esc(l.customer_id)}" onchange="updateStage(this)">${['new','contacted','qualified','tour_scheduled','proposal','negotiation','won','lost'].map(s=>`<option value="${s}" ${s===l.stage?'selected':''}>${s.replaceAll('_',' ')}</option>`).join('')}</select></td><td>${badge(l.priority)}</td><td>${esc(l.assigned_to||'Unassigned')}</td><td><strong>${l.lead_score}</strong><span class="small"> / 100</span></td></tr>`).join(''):'<tr><td colspan="7" class="empty">No leads match these filters.</td></tr>';
+}
+async function loadProperties(){
+  const d=await get('/api/v1/crm/properties');
+  document.getElementById('propertyGrid').innerHTML=d.items.map(p=>`<div class="property"><strong>${esc(p.name)}</strong><p>${esc(p.locality)} · ${esc(p.address)}</p><div class="property-foot"><span>${p.units.length} sample units</span><span class="green">${p.available_units} available</span></div></div>`).join('');
+}
+async function loadAppointments(){
+  const d=await get('/api/v1/crm/appointments?status=confirmed');
+  const upcoming=d.items.filter(a=>new Date(a.starts_at)>=new Date()).slice(0,5);
+  document.getElementById('appointmentList').innerHTML=upcoming.length?upcoming.map(a=>`<div class="list-item"><div class="dot">⌂</div><div><div class="item-title">${esc(a.full_name)} · ${esc(a.property_name||'Property tour')}</div><div class="item-sub">${esc(a.locality||'')} ${a.unit_code?'· Unit '+esc(a.unit_code):''} · ${esc(a.assigned_to)}</div></div><div class="item-right">${dateLabel(a.starts_at)}</div></div>`).join(''):'<div class="empty">No upcoming tours.</div>';
+}
+window.updateStage=async function(select){try{await fetch('/api/v1/crm/leads/'+encodeURIComponent(select.dataset.customer),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({stage:select.value})}).then(async r=>{if(!r.ok)throw new Error('Could not update lead stage')});await loadDashboard();showToast('Lead stage updated');}catch(e){showError(e)}};
+function showToast(message){const t=document.getElementById('toast');t.textContent=message;t.style.display='block';setTimeout(()=>t.style.display='none',2600)}
+const dialog=document.getElementById('leadDialog');document.getElementById('newLeadBtn').addEventListener('click',()=>dialog.showModal());document.getElementById('closeLead').addEventListener('click',()=>dialog.close());document.getElementById('cancelLead').addEventListener('click',()=>dialog.close());
+document.getElementById('leadForm').addEventListener('submit',async e=>{e.preventDefault();const f=new FormData(e.target);const data=Object.fromEntries(f.entries());for(const k of ['preferred_bedrooms','budget_min','budget_max'])data[k]=data[k]?Number(data[k]):null;if(!data.email&&!data.phone){showError(new Error('Enter at least an email or phone number.'));return;}try{const r=await fetch('/api/v1/crm/leads',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const result=await r.json();if(!r.ok)throw new Error(result.detail||'Could not create lead');dialog.close();e.target.reset();await Promise.all([loadLeads(),loadDashboard()]);showToast('Lead created');}catch(err){showError(err)}});
+let searchTimer;document.getElementById('search').addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>loadLeads().catch(showError),220)});document.getElementById('stageFilter').addEventListener('change',()=>loadLeads().catch(showError));
+function showError(e){const t=document.getElementById('toast');t.textContent=e.message||'Could not load CRM data';t.style.display='block';setTimeout(()=>t.style.display='none',3500)}
+Promise.all([loadDashboard(),loadLeads(),loadProperties(),loadAppointments()]).catch(showError);
+</script>
+</body>
+</html>

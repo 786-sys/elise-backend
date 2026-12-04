@@ -1,0 +1,2 @@
+-- Version 0001: core customers, contacts, conversations, messages, appointments and local CRM.
+-- Canonical PostgreSQL schema: sql/supabase_schema.sql

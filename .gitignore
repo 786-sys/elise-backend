@@ -1,0 +1,30 @@
+# Python environments and bytecode
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+
+# Secrets and local runtime data
+.env
+*.db
+*.db-shm
+*.db-wal
+data/backups/
+data/audio/
+data/knowledge_base/*
+!data/knowledge_base/property_faq.example.md
+
+credentials.json
+generate_gmail_token.py
+token.json
+
+# Gmail polling state and local audio test artifacts
+data/gmail_processed_ids.json
+elise_test.mp3
+
+# Frontend dependencies and build output
+frontend/node_modules/
+frontend/dist/
+frontend/.env.local
+frontend/.env.*.local
