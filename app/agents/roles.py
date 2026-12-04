@@ -36,11 +36,22 @@ class IntentParserRAGAgent:
     async def run(self, state: dict[str, Any]) -> dict[str, Any]:
         text = state["message"]
         lower = text.lower()
-        if any(term in lower for term in ("cancel", "reschedule", "change my visit", "change appointment")):
+        booking_change = any(term in lower for term in ("cancel", "reschedule", "change my visit", "change appointment"))
+        booking_negated = bool(re.search(
+            r"\b(?:do not|don't|dont|do not want to|don't want to|dont want to|"
+            r"not looking to|not interested in|no need to)\s+(?:book|schedule|arrange|make)\b"
+            r"|\bno\s+(?:booking|appointment)\b"
+            r"|\bnot\s+(?:booking|scheduling)\b",
+            lower,
+        ))
+        has_booking_intent = any(term in lower for term in ("book", "schedule", "visit", "tour", "appointment", "showing"))
+        has_property_intent = any(term in lower for term in ("rent", "price", "cost", "available", "availability", "bedroom", "bhk", "apartment", "unit", "property", "deposit", "locality"))
+
+        if booking_change:
             intent = "appointment_change"
-        elif any(term in lower for term in ("book", "schedule", "visit", "tour", "appointment", "showing")):
+        elif has_booking_intent and not booking_negated:
             intent = "schedule_visit"
-        elif any(term in lower for term in ("rent", "price", "cost", "available", "availability", "bedroom", "bhk", "apartment", "unit", "property", "deposit", "locality")):
+        elif has_property_intent or (has_booking_intent and booking_negated):
             intent = "property_question"
         else:
             intent = "general"
@@ -88,10 +99,60 @@ class IntentParserRAGAgent:
                     "Customer preference extraction or persistence failed"
                 )
         resource_key = "leasing_team:general"
+        inventory_context = []
+        properties = []
+        if self.crm_service and intent in {"property_question", "schedule_visit"}:
+            try:
+                properties = self.crm_service.list_properties()
+            except Exception:
+                logger.exception("Could not retrieve tenant property inventory")
+
+        # Include only properties relevant to the message or saved locality. Unit
+        # data comes from this tenant's CRM and is passed as structured evidence.
+        if properties and intent == "property_question":
+            matched = [
+                prop for prop in properties
+                if any(
+                    token and token in lower
+                    for token in (
+                        str(prop.get("name") or "").lower(),
+                        str(prop.get("locality") or "").lower(),
+                    )
+                )
+            ]
+            if not matched:
+                preferred_locality = str(customer_preferences.get("preferred_locality") or "").lower()
+                if preferred_locality:
+                    matched = [
+                        prop for prop in properties
+                        if str(prop.get("locality") or "").lower() == preferred_locality
+                    ]
+            if not matched:
+                matched = [prop for prop in properties if prop.get("available_units", 0) > 0]
+
+            for prop in matched[:5]:
+                units = []
+                for unit in prop.get("units", []):
+                    units.append({
+                        "unit_code": unit.get("unit_code"),
+                        "bedrooms": unit.get("bedrooms"),
+                        "bathrooms": unit.get("bathrooms"),
+                        "area_sqft": unit.get("area_sqft"),
+                        "monthly_rent_inr": unit.get("monthly_rent"),
+                        "availability": unit.get("availability"),
+                        "floor_number": unit.get("floor_number"),
+                    })
+                inventory_context.append({
+                    "property_name": prop.get("name"),
+                    "locality": prop.get("locality"),
+                    "description": prop.get("description"),
+                    "units": units,
+                })
+
         # Resolve a named property or unit against the CRM inventory when possible.
         if self.crm_service and intent == "schedule_visit":
             try:
-                for property_item in self.crm_service.list_properties():
+                for property_item in properties or self.crm_service.list_properties():
                     names = [str(property_item.get("name", "")).lower(), str(property_item.get("locality", "")).lower()]
                     if any(name and name in lower for name in names):
                         resource_key = f"property:{property_item['id']}"
@@ -102,13 +163,14 @@ class IntentParserRAGAgent:
                         break
             except Exception:
                 # Do not stop a conversation when the CRM inventory is temporarily unavailable.
-                pass
+                logger.exception("Could not resolve booking resource from CRM inventory")
         return {
             "intent": intent,
             "booking_datetime": booking_datetime,
             "knowledge": knowledge,
             "resource_key": resource_key,
             "customer_preferences": customer_preferences,
+            "inventory_context": inventory_context,
         }
     
     def extract_customer_preferences(self, text):

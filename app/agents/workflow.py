@@ -30,6 +30,7 @@ class EliseState(TypedDict, total=False):
     booking_datetime: str | None
     knowledge: list[dict[str, str]]
     customer_preferences: dict[str, Any]
+    inventory_context: list[dict[str, Any]]
     action_result: dict[str, Any]
     response: str
     voice_output: dict[str, Any]

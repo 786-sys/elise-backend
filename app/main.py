@@ -160,14 +160,8 @@ async def _handle_server_channel(channel: str, payload: InboundMessage, organiza
 def _valid_channel_sender(channel: str, sender: str) -> bool:
     value = (sender or "").strip()
     if channel == "email":
-        local, separator, domain = value.partition("@")
-        return bool(
-            separator
-            and local
-            and "." in domain
-            and not any(character.isspace() for character in value)
-        )
-    digits = "".join(character for character in value if character.isdigit())
+        return bool(re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", value))
+    digits = re.sub(r"\\D", "", value)
     return 7 <= len(digits) <= 15
 
 
