@@ -28,6 +28,7 @@ class EliseState(TypedDict, total=False):
     session_key: str
     intent: str
     booking_datetime: str | None
+    resource_key: str
     knowledge: list[dict[str, str]]
     customer_preferences: dict[str, Any]
     inventory_context: list[dict[str, Any]]
