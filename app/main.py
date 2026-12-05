@@ -508,6 +508,22 @@ async def brevo_inbound_webhook(request: Request):
         "results": results,
     }
 
+# Authenticated user and tenant context for the dealer console.
+@app.get("/api/v1/auth/me")
+async def auth_me(_member: dict = Depends(require_org_member)):
+    return {
+        "user": {
+            "id": _member["sub"],
+            "email": _member.get("email"),
+        },
+        "organization": {
+            "id": str(_member["organization_id"]),
+            "name": _member["organization_name"],
+            "role": _member["organization_role"],
+        },
+    }
+
+
 # CRM dashboard and APIs.
 @app.get("/api/v1/crm/dashboard")
 async def crm_dashboard_data(_member: dict = Depends(require_org_member)):
