@@ -63,6 +63,7 @@ class ChannelHandlers:
             "channel": channel,
             "message": payload.text,
             "history": history,
+            "selected_property_id": payload.property_id,
         })
         self.store.add_message(conversation_id=conversation_id, channel=channel, direction="outbound", body=result["response"])
         self.crm.record_interaction(customer_id, channel, "outbound", result["response"])
