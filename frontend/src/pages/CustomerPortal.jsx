@@ -13,6 +13,9 @@ const currency = (value) => value == null ? 'Ask for price' : `₹${Number(value
 
 export default function CustomerPortal() {
   const [properties, setProperties] = useState(fallbackProperties);
+  const [selectedProperty, setSelectedProperty] = useState(null);
+  const organizationSlug = new URLSearchParams(window.location.search).get('org')
+    || import.meta.env.VITE_ORGANIZATION_SLUG || 'elise-demo';
   const [mode, setMode] = useState('sms');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [form, setForm] = useState({ name: '', phone: '', email: '', subject: 'Property enquiry', message: '' });
