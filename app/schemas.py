@@ -13,6 +13,10 @@ class InboundMessage(BaseModel):
     subject: str | None = Field(default=None, max_length=300)
     external_message_id: str | None = None
     organization_slug: str | None = Field(default=None, min_length=2, max_length=120)
+    # Opaque bearer token issued by the backend for anonymous browser continuity.
+    # Browser-supplied customer_id and conversation_id are never trusted.
+    public_session_token: str | None = Field(default=None, min_length=40, max_length=200)
+    property_id: str | None = Field(default=None, min_length=1, max_length=120)
 
     @field_validator("text")
     @classmethod
