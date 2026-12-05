@@ -55,7 +55,7 @@ class ChannelHandlers:
                 "knowledge_sources": [],
                 "delivery": "duplicate_ignored",
             }
-        self.crm.record_interaction(customer_id, channel, "inbound", payload.text, payload.subject)
+        self.crm.record_interaction(customer_id, channel, "inbound", payload.text, payload.subject, sender=payload.sender)
         history = self.store.get_history(conversation_id)
         result = await self.workflow.ainvoke({
             "customer_id": customer_id,
