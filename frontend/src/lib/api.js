@@ -31,6 +31,7 @@ export const api = {
   post: (path, body) => request(path, { method: 'POST', body: JSON.stringify(body) }),
   patch: (path, body) => request(path, { method: 'PATCH', body: JSON.stringify(body) }),
   upload: (path, formData) => request(path, { method: 'POST', body: formData }),
+  me: () => request('/api/v1/auth/me'),
   dashboard: () => request('/api/v1/crm/dashboard'),
   leads: (params = '') => request(`/api/v1/crm/leads${params}`),
   properties: () => request('/api/v1/crm/properties'),
