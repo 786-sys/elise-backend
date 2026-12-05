@@ -106,6 +106,10 @@ class ResponseModel:
 
             "PROPERTY INFORMATION AND SAFETY:\n"
             "Use both retrieved company documents and the structured CRM inventory below as evidence. "
+            "The current tenant CRM inventory snapshot is the authoritative source for property names, units, prices and availability; it overrides any conflicting or outdated assistant message in conversation history. "
+            "Never repeat an earlier assistant claim that no listing exists when the current CRM snapshot contains a matching property. "
+            "Match minor spelling variations in customer property-name enquiries to the closest clearly matching CRM property, but do not guess between unrelated properties. "
+            "If the customer names a property/locality and no matching record appears in the CRM snapshot, say you could not verify that specific place and ask them to confirm its spelling; do not substitute unrelated listings. "
             "CRM unit prices and status are tenant-scoped records; quote monthly_rent_inr as INR per month. "
             "Describe availability as the latest CRM-listed status, not a guarantee of live availability. "
             "For a specific rent question, answer with the matching unit's exact rent and status first. "
