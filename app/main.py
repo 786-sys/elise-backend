@@ -15,7 +15,7 @@ from html import unescape
 from fastapi import FastAPI, File, Header, HTTPException, Query, Request, UploadFile, Depends
 
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 
 from app.agents.workflow import EliseWorkflow
 from app.channels.handlers import ChannelHandlers
@@ -152,10 +152,12 @@ async def health():
     }
 
 
-@app.get("/crm", response_class=HTMLResponse)
+@app.get("/crm", include_in_schema=False)
 async def crm_dashboard():
-    html_path = Path(__file__).parent / "templates" / "crm_dashboard.html"
-    return HTMLResponse(html_path.read_text(encoding="utf-8"))
+    # The legacy server-rendered CRM page cannot access the Supabase session
+    # stored by the Vercel frontend. Send users to the authenticated React CRM.
+    frontend_url = os.getenv("FRONTEND_URL", "https://elise-ai-frontend.vercel.app").strip().rstrip("/")
+    return RedirectResponse(url=f"{frontend_url}/dealer", status_code=307)
 
 
 # Shared AI channel handlers: all three channels use the same graph and customer history.
