@@ -210,12 +210,52 @@ async def _handle_public_channel(
     if organization.get("status") != "active":
         raise HTTPException(status_code=403, detail="This organization workspace is not active")
 
-    safe_payload = payload.model_copy(update={
-        "customer_id": None,
-        "conversation_id": None,
-        "external_message_id": payload.external_message_id if trusted_provider_event else None,
-    })
-    return await _handle_server_channel(channel, safe_payload, str(organization["id"]))
+    organization_id = str(organization["id"])
+    if payload.property_id:
+        # A property selector is context, not authority: verify it belongs to
+        # the tenant resolved from the public portal slug.
+        with database_engine.connect() as conn:
+            selected = conn.execute(
+                "SELECT id FROM public.crm_properties WHERE id = ? AND organization_id = ?",
+                (payload.property_id, organization_id),
+            ).fetchone()
+        if not selected:
+            raise HTTPException(status_code=404, detail="Selected property was not found in this organization")
+
+    if trusted_provider_event:
+        safe_payload = payload.model_copy(update={
+            "customer_id": None,
+            "conversation_id": None,
+            "public_session_token": None,
+            "external_message_id": payload.external_message_id,
+        })
+        return await _handle_server_channel(channel, safe_payload, organization_id)
+
+    # Browser IDs are never trusted. An unguessable token is issued once and
+    # scoped to the tenant; only its SHA-256-derived customer key resumes the
+    # same anonymous browser conversation. Entered phone/email values never
+    # merge the visitor with another customer's verified identity.
+    session_token = payload.public_session_token or secrets.token_urlsafe(48)
+    customer_id = hashlib.sha256(
+        f"{organization_id}:{session_token}".encode("utf-8")
+    ).hexdigest()
+    org_context = database_org_context.set(organization_id)
+    ingress_context = database_public_ingress_context.set(True)
+    unverified_context = database_unverified_public_context.set(True)
+    try:
+        safe_payload = payload.model_copy(update={
+            "customer_id": customer_id,
+            "conversation_id": None,
+            "public_session_token": None,
+            "external_message_id": None,
+        })
+        result = await _handle_server_channel(channel, safe_payload, organization_id)
+        result["public_session_token"] = session_token
+        return result
+    finally:
+        database_unverified_public_context.reset(unverified_context)
+        database_public_ingress_context.reset(ingress_context)
+        database_org_context.reset(org_context)
 
 @app.post("/api/v1/channels/sms/inbound", response_model=InboundResponse)
 async def sms_inbound(payload: InboundMessage):
