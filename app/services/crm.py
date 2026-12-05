@@ -378,7 +378,16 @@ class CRMService:
                 customer=c.execute('SELECT display_name FROM customers WHERE id=?',(customer_id,)).fetchone()
                 if not customer: return
                 cp={r['contact_type']:r['value_normalized'] for r in c.execute('SELECT contact_type,value_normalized FROM contact_points WHERE customer_id=?',(customer_id,)).fetchall()}
-                c.execute("INSERT INTO crm_leads(customer_id,full_name,email,phone,source,stage,priority,lead_score,assigned_to,created_at,updated_at,last_contacted_at) VALUES(?,?,?,?,?,'new','medium',35,'Unassigned',?,?,?)",(customer_id,customer['display_name'] or 'New inbound lead',cp.get('email'),cp.get('phone'),f'AI {channel.upper()} enquiry',now,now,now))
+                contact_email = sender if channel == 'email' else cp.get('email')
+                contact_phone = sender if channel in ('sms', 'voice') else cp.get('phone')
+                c.execute("INSERT INTO crm_leads(customer_id,full_name,email,phone,source,stage,priority,lead_score,assigned_to,created_at,updated_at,last_contacted_at) VALUES(?,?,?,?,?,'new','medium',35,'Unassigned',?,?,?)",(customer_id,customer['display_name'] or 'New inbound lead',contact_email,contact_phone,f'AI {channel.upper()} enquiry',now,now,now))
+            elif direction == "inbound":
+                # Store submitted contact details on the CRM lead, not in the
+                # verified contact index; OTP verification can link them later.
+                if channel == 'email':
+                    c.execute("UPDATE crm_leads SET email=COALESCE(email, ?) WHERE customer_id=?", (sender, customer_id))
+                elif channel in ('sms', 'voice'):
+                    c.execute("UPDATE crm_leads SET phone=COALESCE(phone, ?) WHERE customer_id=?", (sender, customer_id))
             c.execute('INSERT INTO crm_activities(id,customer_id,channel,activity_type,subject,summary,created_at) VALUES(?,?,?,?,?,?,?)',(str(uuid.uuid4()),customer_id,channel,direction,subject or f'{direction.title()} {channel.upper()} interaction',summary,now))
             c.execute('UPDATE crm_leads SET last_contacted_at=?,updated_at=? WHERE customer_id=?',(now,now,customer_id))
 
