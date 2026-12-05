@@ -44,7 +44,8 @@ export default function CustomerPortal() {
 
   const update = (key, value) => setForm((old) => ({ ...old, [key]: value }));
 
-  const openConversation = (nextMode) => {
+  const openConversation = (nextMode, property = null) => {
+    setSelectedProperty(property);
     setMode(nextMode);
     setNotice(null);
     setDialogOpen(true);
