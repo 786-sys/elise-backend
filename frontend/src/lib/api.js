@@ -1,8 +1,8 @@
-import { supabase } from './supabase.js';
+import { getCurrentSession, supabase } from './supabase.js';
 const API_ROOT = import.meta.env.VITE_API_ROOT || '';
 
 async function request(path, options = {}) {
-  const { data: { session } = {} } = supabase ? await supabase.auth.getSession() : {};
+  const session = supabase ? getCurrentSession() : null;
   const response = await fetch(`${API_ROOT}${path}`, {
     ...options,
     headers: {
