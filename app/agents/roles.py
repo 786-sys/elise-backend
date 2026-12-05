@@ -148,6 +148,7 @@ class IntentParserRAGAgent:
                         "floor_number": unit.get("floor_number"),
                     })
                 inventory_context.append({
+                    "property_id": prop.get("id"),
                     "property_name": prop.get("name"),
                     "locality": prop.get("locality"),
                     "description": prop.get("description"),
