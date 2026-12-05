@@ -35,7 +35,7 @@ export const api = {
   dashboard: () => request('/api/v1/crm/dashboard'),
   leads: (params = '') => request(`/api/v1/crm/leads${params}`),
   properties: () => request('/api/v1/crm/properties'),
-  publicProperties: () => request(`/api/v1/public/properties?organization_slug=${encodeURIComponent(import.meta.env.VITE_ORGANIZATION_SLUG || 'legacy-elise')}`),
+  publicProperties: (organizationSlug) => request(`/api/v1/public/properties?organization_slug=${encodeURIComponent(organizationSlug || import.meta.env.VITE_ORGANIZATION_SLUG || 'elise-demo')}`),
   appointments: () => request('/api/v1/crm/appointments'),
   tasks: () => request('/api/v1/crm/tasks'),
   conversations: () => request('/api/v1/crm/conversations?limit=100'),
