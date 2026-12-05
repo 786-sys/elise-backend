@@ -160,6 +160,9 @@ class IntentParserRAGAgent:
             try:
                 for property_item in properties or self.crm_service.list_properties():
                     names = [str(property_item.get("name", "")).lower(), str(property_item.get("locality", "")).lower()]
+                    if selected_property_id and str(property_item.get("id")) == str(selected_property_id):
+                        resource_key = f"property:{property_item['id']}"
+                        break
                     if any(name and name in lower for name in names):
                         resource_key = f"property:{property_item['id']}"
                         for unit in property_item.get("units", []):
