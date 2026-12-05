@@ -370,7 +370,7 @@ class CRMService:
         sql+=' ORDER BY t.due_at'
         with self.connect() as c: return [dict(r) for r in c.execute(sql,params).fetchall()]
 
-    def record_interaction(self, customer_id, channel, direction, body, subject=None):
+    def record_interaction(self, customer_id, channel, direction, body, subject=None, sender=None):
         now=utc_now(); summary=body.strip().replace('\n',' ')[:240]
         with self.connect() as c:
             lead=c.execute('SELECT customer_id FROM crm_leads WHERE customer_id=?',(customer_id,)).fetchone()
