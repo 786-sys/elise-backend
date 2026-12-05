@@ -45,7 +45,8 @@ class IntentParserRAGAgent:
             lower,
         ))
         has_booking_intent = any(term in lower for term in ("book", "schedule", "visit", "tour", "appointment", "showing"))
-        has_property_intent = any(term in lower for term in ("rent", "price", "cost", "available", "availability", "bedroom", "bhk", "apartment", "unit", "property", "deposit", "locality"))
+        selected_property_id = state.get("selected_property_id")
+        has_property_intent = bool(selected_property_id) or any(term in lower for term in ("rent", "price", "cost", "available", "availability", "bedroom", "bhk", "apartment", "unit", "property", "deposit", "locality"))
 
         if booking_change:
             intent = "appointment_change"
