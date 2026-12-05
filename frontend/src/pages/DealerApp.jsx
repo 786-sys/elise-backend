@@ -137,7 +137,144 @@ function InboxPage() {
 
 function PropertiesPage() {
   const data = useLoad(api.properties, []);
-  return <div className="dealer-content"><div className="page-toolbar"><div><h2>Properties</h2><p>Inventory connected to Elise's property knowledge and scheduling workflow.</p></div><button className="button button-outline button-small" onClick={data.refresh}><RefreshCw size={14}/> Refresh inventory</button></div>{data.loading ? <div className="loading-panel">Loading properties…</div> : data.error ? <div className="error-panel">{data.error}</div> : <div className="dealer-property-grid">{(data.data?.items || []).map((property) => <article className="panel dealer-property" key={property.id}><div className="dealer-property-visual"><Building2 size={30}/><span>{property.available_units ?? 0} available</span></div><div className="dealer-property-body"><div className="property-location"><MapPin size={14}/>{property.locality}</div><h3>{property.name}</h3><p>{property.address}</p><div className="inventory-stats"><span><b>{property.total_units}</b><small>Total units</small></span><span><b>{property.available_units ?? 0}</b><small>Available</small></span></div><div className="unit-list">{(property.units || []).slice(0, 4).map((unit) => <div key={unit.id}><span>{unit.unit_code} · {unit.bedrooms} BHK</span><b>{money(unit.monthly_rent)}/mo</b><i className={`unit-status unit-${unit.availability}`}>{unit.availability}</i></div>)}</div></div></article>)}</div>}</div>;
+  const [showCreate, setShowCreate] = useState(false);
+  const [unitProperty, setUnitProperty] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [createError, setCreateError] = useState('');
+  const [unitError, setUnitError] = useState('');
+  const [propertyForm, setPropertyForm] = useState({
+    name: '', locality: '', address: '', property_type: 'Residential', description: '',
+  });
+  const [unitForm, setUnitForm] = useState({
+    unit_code: '', bedrooms: '2', bathrooms: '1', area_sqft: '', monthly_rent: '',
+    availability: 'available', floor_number: '',
+  });
+
+  const saveProperty = async (event) => {
+    event.preventDefault();
+    setSaving(true); setCreateError('');
+    try {
+      await api.post('/api/v1/crm/properties', {
+        ...propertyForm,
+        name: propertyForm.name.trim(),
+        locality: propertyForm.locality.trim(),
+        address: propertyForm.address.trim(),
+        description: propertyForm.description.trim() || null,
+      });
+      setShowCreate(false);
+      setPropertyForm({ name: '', locality: '', address: '', property_type: 'Residential', description: '' });
+      await data.refresh();
+    } catch (error) {
+      setCreateError(error.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const saveUnit = async (event) => {
+    event.preventDefault();
+    if (!unitProperty) return;
+    setSaving(true); setUnitError('');
+    try {
+      await api.post('/api/v1/crm/properties/' + encodeURIComponent(unitProperty.id) + '/units', {
+        unit_code: unitForm.unit_code.trim(),
+        bedrooms: Number(unitForm.bedrooms),
+        bathrooms: Number(unitForm.bathrooms),
+        area_sqft: Number(unitForm.area_sqft),
+        monthly_rent: Number(unitForm.monthly_rent),
+        availability: unitForm.availability,
+        floor_number: unitForm.floor_number === '' ? null : Number(unitForm.floor_number),
+      });
+      setUnitProperty(null);
+      setUnitForm({ unit_code: '', bedrooms: '2', bathrooms: '1', area_sqft: '', monthly_rent: '', availability: 'available', floor_number: '' });
+      await data.refresh();
+    } catch (error) {
+      setUnitError(error.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const properties = data.data?.items || [];
+  return <div className="dealer-content">
+    <div className="page-toolbar">
+      <div><h2>Properties</h2><p>Manage your organization's property inventory and individual units.</p></div>
+      <div className="toolbar-actions">
+        <span className="record-count">{properties.length} properties</span>
+        <button className="button button-primary button-small" onClick={() => { setCreateError(''); setShowCreate(true); }}><Plus size={15}/> Add property</button>
+        <button className="button button-outline button-small" onClick={data.refresh}><RefreshCw size={14}/> Refresh</button>
+      </div>
+    </div>
+    {data.loading ? <div className="loading-panel">Loading properties…</div> : data.error ? <div className="error-panel">{data.error}</div> : properties.length ? <div className="dealer-property-grid">
+      {properties.map((property) => <article className="panel dealer-property" key={property.id}>
+        <div className="dealer-property-visual"><Building2 size={30}/><span>{property.available_units ?? 0} available</span></div>
+        <div className="dealer-property-body">
+          <div className="property-location"><MapPin size={14}/>{property.locality}</div>
+          <h3>{property.name}</h3>
+          <p>{property.address}</p>
+          <div className="inventory-stats">
+            <span><b>{property.total_units ?? property.units?.length ?? 0}</b><small>Total units</small></span>
+            <span><b>{property.available_units ?? 0}</b><small>Available</small></span>
+          </div>
+          <div className="unit-list">{(property.units || []).slice(0, 4).map((unit) => <div key={unit.id}>
+            <span>{unit.unit_code} · {unit.bedrooms} BHK</span>
+            <b>{money(unit.monthly_rent)}/mo</b>
+            <i className={'unit-status unit-' + unit.availability}>{unit.availability}</i>
+          </div>)}</div>
+          <button className="button button-outline button-small" onClick={() => { setUnitError(''); setUnitProperty(property); }}><Plus size={14}/> Add unit</button>
+        </div>
+      </article>)}
+    </div> : <section className="panel empty-state">
+      <Building2 size={28}/>
+      <h3>No properties added yet</h3>
+      <p>Add your first VESIT property to start building the inventory available to Elise AI.</p>
+      <button className="button button-primary button-small" onClick={() => setShowCreate(true)}><Plus size={15}/> Add your first property</button>
+    </section>}
+
+    {showCreate && <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setShowCreate(false); }}>
+      <form className="conversation-modal lead-create-modal" onSubmit={saveProperty}>
+        <header className="modal-header">
+          <div className="assistant-avatar"><Building2 size={19}/></div>
+          <div><strong>Add a property</strong><span>Save a property to the VESIT organization inventory</span></div>
+          <button type="button" className="modal-close" onClick={() => setShowCreate(false)}><X size={18}/></button>
+        </header>
+        <div className="modal-content">
+          <div className="form-grid">
+            <label className="field full-field">Property name<input required minLength="2" maxLength="160" value={propertyForm.name} onChange={(e) => setPropertyForm((old) => ({ ...old, name: e.target.value }))} placeholder="e.g. VESIT Heights"/></label>
+            <label className="field">Locality<input required minLength="2" maxLength="120" value={propertyForm.locality} onChange={(e) => setPropertyForm((old) => ({ ...old, locality: e.target.value }))} placeholder="Chembur"/></label>
+            <label className="field">Property type<select value={propertyForm.property_type} onChange={(e) => setPropertyForm((old) => ({ ...old, property_type: e.target.value }))}><option>Residential</option><option>Commercial</option><option>Plot</option><option>Other</option></select></label>
+            <label className="field full-field">Full address<input required minLength="4" maxLength="300" value={propertyForm.address} onChange={(e) => setPropertyForm((old) => ({ ...old, address: e.target.value }))} placeholder="Building, street, locality, city"/></label>
+            <label className="field full-field">Description<textarea rows="3" maxLength="2000" value={propertyForm.description} onChange={(e) => setPropertyForm((old) => ({ ...old, description: e.target.value }))} placeholder="Property highlights, amenities and nearby landmarks"/></label>
+          </div>
+          {createError && <div className="inline-error">{createError}</div>}
+          <button className="button button-primary button-wide" disabled={saving}>{saving ? 'Saving property…' : 'Save property'} <ArrowRight size={15}/></button>
+        </div>
+      </form>
+    </div>}
+
+    {unitProperty && <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setUnitProperty(null); }}>
+      <form className="conversation-modal lead-create-modal" onSubmit={saveUnit}>
+        <header className="modal-header">
+          <div className="assistant-avatar"><Building2 size={19}/></div>
+          <div><strong>Add a unit</strong><span>{unitProperty.name}</span></div>
+          <button type="button" className="modal-close" onClick={() => setUnitProperty(null)}><X size={18}/></button>
+        </header>
+        <div className="modal-content">
+          <div className="form-grid">
+            <label className="field">Unit / flat number<input required maxLength="40" value={unitForm.unit_code} onChange={(e) => setUnitForm((old) => ({ ...old, unit_code: e.target.value }))} placeholder="e.g. A-1204"/></label>
+            <label className="field">Bedrooms (BHK)<input type="number" required min="1" max="10" value={unitForm.bedrooms} onChange={(e) => setUnitForm((old) => ({ ...old, bedrooms: e.target.value }))}/></label>
+            <label className="field">Bathrooms<input type="number" required min="1" max="10" value={unitForm.bathrooms} onChange={(e) => setUnitForm((old) => ({ ...old, bathrooms: e.target.value }))}/></label>
+            <label className="field">Area (sq. ft.)<input type="number" required min="1" max="100000" value={unitForm.area_sqft} onChange={(e) => setUnitForm((old) => ({ ...old, area_sqft: e.target.value }))} placeholder="850"/></label>
+            <label className="field">Monthly rent (₹)<input type="number" required min="0" value={unitForm.monthly_rent} onChange={(e) => setUnitForm((old) => ({ ...old, monthly_rent: e.target.value }))} placeholder="42000"/></label>
+            <label className="field">Floor number<input type="number" min="-10" max="300" value={unitForm.floor_number} onChange={(e) => setUnitForm((old) => ({ ...old, floor_number: e.target.value }))} placeholder="12"/></label>
+            <label className="field full-field">Availability<select value={unitForm.availability} onChange={(e) => setUnitForm((old) => ({ ...old, availability: e.target.value }))}><option value="available">Available</option><option value="reserved">Reserved</option><option value="occupied">Occupied</option><option value="maintenance">Maintenance</option></select></label>
+          </div>
+          {unitError && <div className="inline-error">{unitError}</div>}
+          <button className="button button-primary button-wide" disabled={saving}>{saving ? 'Saving unit…' : 'Save unit'} <ArrowRight size={15}/></button>
+        </div>
+      </form>
+    </div>}
+  </div>;
 }
 
 function AppointmentsPage() {

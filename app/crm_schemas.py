@@ -48,3 +48,21 @@ class TaskCreate(BaseModel):
     due_at: str = Field(min_length=10,max_length=40)
     priority: LeadPriority = 'medium'
     assigned_to: str = Field(default='Unassigned',max_length=120)
+
+
+class PropertyCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=160)
+    locality: str = Field(min_length=2, max_length=120)
+    address: str = Field(min_length=4, max_length=300)
+    property_type: str = Field(default="Residential", min_length=2, max_length=60)
+    description: str | None = Field(default=None, max_length=2000)
+
+
+class UnitCreate(BaseModel):
+    unit_code: str = Field(min_length=1, max_length=40)
+    bedrooms: int = Field(ge=1, le=10)
+    bathrooms: int = Field(ge=1, le=10)
+    area_sqft: int = Field(ge=1, le=100000)
+    monthly_rent: int = Field(ge=0, le=100000000)
+    availability: Literal["available", "reserved", "occupied", "maintenance"] = "available"
+    floor_number: int | None = Field(default=None, ge=-10, le=300)

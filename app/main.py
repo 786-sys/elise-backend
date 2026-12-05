@@ -23,7 +23,7 @@ from app.agents.workflow import EliseWorkflow
 from app.channels.handlers import ChannelHandlers
 from app.config import get_settings
 from app.auth import require_org_member, require_roles
-from app.crm_schemas import LeadCreate, LeadUpdate, TaskCreate
+from app.crm_schemas import LeadCreate, LeadUpdate, PropertyCreate, TaskCreate, UnitCreate
 from app.integrations.providers import DeepgramSTT, GenericCalendarAdapter, ProviderConfigurationError, TwilioProvider
 from app.schemas import ContactLinkRequest, InboundMessage, InboundResponse
 from app.services.crm import CRMService
@@ -691,6 +691,33 @@ async def public_properties(organization_slug: str = Query("legacy-elise", min_l
 @app.get("/api/v1/crm/properties")
 async def crm_properties(_member: dict = Depends(require_org_member)):
     return {"items": crm.list_properties()}
+
+
+@app.post("/api/v1/crm/properties", status_code=201)
+async def crm_create_property(
+    payload: PropertyCreate,
+    _member: dict = Depends(require_roles("owner", "admin", "manager")),
+):
+    try:
+        return crm.create_property(payload.model_dump())
+    except Exception as exc:
+        logging.getLogger("uvicorn.error").exception("Could not create CRM property")
+        raise HTTPException(status_code=500, detail="Could not create property") from exc
+
+
+@app.post("/api/v1/crm/properties/{property_id}/units", status_code=201)
+async def crm_create_property_unit(
+    property_id: str,
+    payload: UnitCreate,
+    _member: dict = Depends(require_roles("owner", "admin", "manager")),
+):
+    try:
+        result = crm.create_unit(property_id, payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if not result:
+        raise HTTPException(status_code=404, detail="Property not found in your organization")
+    return result
 
 
 @app.get("/api/v1/crm/appointments")
