@@ -29,6 +29,7 @@ class EliseState(TypedDict, total=False):
     intent: str
     booking_datetime: str | None
     resource_key: str
+    selected_property_id: str
     knowledge: list[dict[str, str]]
     customer_preferences: dict[str, Any]
     inventory_context: list[dict[str, Any]]
