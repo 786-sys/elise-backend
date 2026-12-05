@@ -27,7 +27,10 @@ from app.crm_schemas import LeadCreate, LeadUpdate, TaskCreate
 from app.integrations.providers import DeepgramSTT, GenericCalendarAdapter, ProviderConfigurationError, TwilioProvider
 from app.schemas import ContactLinkRequest, InboundMessage, InboundResponse
 from app.services.crm import CRMService
-from app.services.db import DatabaseEngine, database_org_context, database_public_ingress_context
+from app.services.db import (
+    DatabaseEngine, database_org_context, database_public_ingress_context,
+    database_unverified_public_context,
+)
 from app.services.knowledge_base import LocalKnowledgeBase
 from app.services.store import ConversationStore
 
