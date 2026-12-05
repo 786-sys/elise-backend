@@ -71,8 +71,7 @@ export default function CustomerPortal() {
 
   const rememberResponse = (result, channel, sender) => {
     saveIdentity({
-      customer_id: result.customer_id,
-      conversation_id: result.conversation_id,
+      public_session_token: result.public_session_token || getIdentity().public_session_token,
       name: form.name.trim(),
       [channel === 'email' ? 'email' : 'phone']: sender,
     });
