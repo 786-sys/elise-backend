@@ -121,6 +121,10 @@ class ConversationStore:
                 row = conn.execute("SELECT id FROM customers WHERE id = ?", (customer_id,)).fetchone()
                 if not row:
                     conn.execute("INSERT INTO customers(id, display_name, created_at) VALUES(?,?,?)", (customer_id, display_name, utc_now()))
+                if database_unverified_public_context.get():
+                    # Public session token is the identity key. Never attach an
+                    # unverified phone/email to a customer's verified contact index.
+                    return customer_id
                 existing = conn.execute("SELECT customer_id FROM contact_points WHERE value_normalized = ?", (normalized,)).fetchone()
                 if existing and existing["customer_id"] != customer_id:
                     raise ValueError("This contact is already linked to a different customer")
@@ -129,6 +133,11 @@ class ConversationStore:
                     (str(uuid.uuid4()), customer_id, contact_type, normalized, utc_now()),
                 )
                 return customer_id
+
+            if database_unverified_public_context.get():
+                new_id, now = str(uuid.uuid4()), utc_now()
+                conn.execute("INSERT INTO customers(id, display_name, created_at) VALUES(?,?,?)", (new_id, display_name, now))
+                return new_id
 
             row = conn.execute("SELECT customer_id FROM contact_points WHERE value_normalized = ?", (normalized,)).fetchone()
             if row:
