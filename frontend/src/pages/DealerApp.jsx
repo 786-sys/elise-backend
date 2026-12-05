@@ -206,7 +206,7 @@ export default function DealerApp() {
       id: membershipOrg.id,
       name: membershipOrg.name,
       plan: membershipOrg.role || 'member',
-      initials: (membershipOrg.name || 'EL').trim().split(/\\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase(),
+      initials: (membershipOrg.name || 'EL').trim().split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase(),
       color: '#6b65d9',
     };
     setOrgState(actualOrg);
