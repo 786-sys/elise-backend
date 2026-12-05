@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from difflib import SequenceMatcher
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -13,6 +14,28 @@ from app.services.store import ConversationStore
 from app.services.crm import CRMService
 import logging
 logger = logging.getLogger(__name__)
+
+
+def _normalize_inventory_text(value: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", str(value or "").casefold()))
+
+
+def _inventory_name_match_score(name: str, message: str) -> float:
+    """Compare a CRM name against message word windows to tolerate small typos."""
+    target = _normalize_inventory_text(name)
+    words = _normalize_inventory_text(message).split()
+    if not target or not words:
+        return 0.0
+    target_words = target.split()
+    if target in " ".join(words):
+        return 1.0
+    width = len(target_words)
+    best = 0.0
+    for start in range(max(1, len(words) - width + 1)):
+        for size in range(max(1, width - 1), min(len(words) - start, width + 1) + 1):
+            candidate = " ".join(words[start:start + size])
+            best = max(best, SequenceMatcher(None, target, candidate).ratio())
+    return best
 class OrchestratorRouterAgent:
     """Normalizes inbound channel events and chooses the next graph route."""
     async def run(self, state: dict[str, Any]) -> dict[str, Any]:
@@ -108,35 +131,37 @@ class IntentParserRAGAgent:
             except Exception:
                 logger.exception("Could not retrieve tenant property inventory")
 
-        # Include only properties relevant to the message or saved locality. Unit
-        # data comes from this tenant's CRM and is passed as structured evidence.
+        # Resolve named properties/localities against this tenant's inventory. Minor
+        # spelling differences (for example, Pallava vs Pallavi) are tolerated, but
+        # a named place that cannot be matched must never fall back to unrelated stock.
         if properties and intent == "property_question":
             if selected_property_id:
-                # A selected listing is an explicit context boundary. Never widen
-                # its evidence to unrelated tenant properties as a fallback.
-                matched = [
-                    prop for prop in properties
-                    if str(prop.get("id")) == str(selected_property_id)
-                ]
+                matched = [prop for prop in properties if str(prop.get("id")) == str(selected_property_id)]
             else:
-                matched = [
-                    prop for prop in properties
-                    if any(
-                        token and token in lower
-                        for token in (
-                            str(prop.get("name") or "").lower(),
-                            str(prop.get("locality") or "").lower(),
-                        )
-                    )
-                ]
+                scored = []
+                for prop in properties:
+                    name_score = _inventory_name_match_score(prop.get("name", ""), text)
+                    locality_score = _inventory_name_match_score(prop.get("locality", ""), text)
+                    score = max(name_score, locality_score)
+                    if score >= 0.78:
+                        scored.append((score, prop))
+                matched = [prop for _, prop in sorted(scored, key=lambda item: item[0], reverse=True)]
+
                 if not matched:
-                    preferred_locality = str(customer_preferences.get("preferred_locality") or "").lower()
+                    preferred_locality = customer_preferences.get("preferred_locality") or ""
                     if preferred_locality:
                         matched = [
                             prop for prop in properties
-                            if str(prop.get("locality") or "").lower() == preferred_locality
+                            if _normalize_inventory_text(prop.get("locality")) == _normalize_inventory_text(preferred_locality)
                         ]
-                if not matched:
+
+                # If the customer explicitly names a place after a location preposition,
+                # do not show unrelated properties when that place is not in inventory.
+                requested_place = re.search(
+                    r"\\b(?:in|at|near|around|for)\\s+([a-z][a-z0-9]*(?:[\\s-]+[a-z0-9]+){0,4})",
+                    lower,
+                )
+                if not matched and not requested_place:
                     matched = [prop for prop in properties if prop.get("available_units", 0) > 0]
 
             for prop in matched[:5]:
