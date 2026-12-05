@@ -43,3 +43,4 @@ class InboundResponse(BaseModel):
     delivery: str | dict = "not_sent_local_demo"
     voice_output: dict = Field(default_factory=dict)
     external_crm_sync: dict = Field(default_factory=dict)
+    public_session_token: str | None = None
