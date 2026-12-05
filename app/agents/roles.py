@@ -111,10 +111,15 @@ class IntentParserRAGAgent:
         # Include only properties relevant to the message or saved locality. Unit
         # data comes from this tenant's CRM and is passed as structured evidence.
         if properties and intent == "property_question":
-            matched = (
-                [prop for prop in properties if str(prop.get("id")) == str(selected_property_id)]
-                if selected_property_id
-                else [
+            if selected_property_id:
+                # A selected listing is an explicit context boundary. Never widen
+                # its evidence to unrelated tenant properties as a fallback.
+                matched = [
+                    prop for prop in properties
+                    if str(prop.get("id")) == str(selected_property_id)
+                ]
+            else:
+                matched = [
                     prop for prop in properties
                     if any(
                         token and token in lower
@@ -124,16 +129,15 @@ class IntentParserRAGAgent:
                         )
                     )
                 ]
-            )
-            if not matched:
-                preferred_locality = str(customer_preferences.get("preferred_locality") or "").lower()
-                if preferred_locality:
-                    matched = [
-                        prop for prop in properties
-                        if str(prop.get("locality") or "").lower() == preferred_locality
-                    ]
-            if not matched:
-                matched = [prop for prop in properties if prop.get("available_units", 0) > 0]
+                if not matched:
+                    preferred_locality = str(customer_preferences.get("preferred_locality") or "").lower()
+                    if preferred_locality:
+                        matched = [
+                            prop for prop in properties
+                            if str(prop.get("locality") or "").lower() == preferred_locality
+                        ]
+                if not matched:
+                    matched = [prop for prop in properties if prop.get("available_units", 0) > 0]
 
             for prop in matched[:5]:
                 units = []
