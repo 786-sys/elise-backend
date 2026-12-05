@@ -13,6 +13,9 @@ import json
 database_auth_context: ContextVar[dict | None] = ContextVar("database_auth_context", default=None)
 database_org_context: ContextVar[str | None] = ContextVar("database_org_context", default=None)
 database_public_ingress_context: ContextVar[bool] = ContextVar("database_public_ingress_context", default=False)
+# Anonymous website enquiries use an opaque per-browser token; sender values must
+# not be used to merge them into an existing verified customer identity.
+database_unverified_public_context: ContextVar[bool] = ContextVar("database_unverified_public_context", default=False)
 import shutil
 import sqlite3
 from contextlib import contextmanager
