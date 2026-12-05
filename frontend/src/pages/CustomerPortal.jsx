@@ -31,7 +31,7 @@ export default function CustomerPortal() {
   const conversationRef = useRef(null);
 
   useEffect(() => {
-    api.publicProperties().then((data) => {
+    api.publicProperties(organizationSlug).then((data) => {
       if (Array.isArray(data.items) && data.items.length) setProperties(data.items);
     }).catch(() => {});
     const identity = getIdentity();
