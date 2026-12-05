@@ -62,10 +62,10 @@ export default function CustomerPortal() {
       display_name: form.name.trim() || undefined,
       subject: subject || undefined,
       text,
-      organization_slug: import.meta.env.VITE_ORGANIZATION_SLUG || 'legacy-elise',
+      organization_slug: organizationSlug,
+      public_session_token: identity.public_session_token || undefined,
+      property_id: selectedProperty?.id || undefined,
     };
-    if (identity.customer_id) payload.customer_id = identity.customer_id;
-    if (identity.conversation_id) payload.conversation_id = identity.conversation_id;
     return payload;
   };
 
