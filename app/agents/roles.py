@@ -111,16 +111,20 @@ class IntentParserRAGAgent:
         # Include only properties relevant to the message or saved locality. Unit
         # data comes from this tenant's CRM and is passed as structured evidence.
         if properties and intent == "property_question":
-            matched = [
-                prop for prop in properties
-                if any(
-                    token and token in lower
-                    for token in (
-                        str(prop.get("name") or "").lower(),
-                        str(prop.get("locality") or "").lower(),
+            matched = (
+                [prop for prop in properties if str(prop.get("id")) == str(selected_property_id)]
+                if selected_property_id
+                else [
+                    prop for prop in properties
+                    if any(
+                        token and token in lower
+                        for token in (
+                            str(prop.get("name") or "").lower(),
+                            str(prop.get("locality") or "").lower(),
+                        )
                     )
-                )
-            ]
+                ]
+            )
             if not matched:
                 preferred_locality = str(customer_preferences.get("preferred_locality") or "").lower()
                 if preferred_locality:
