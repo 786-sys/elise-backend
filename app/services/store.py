@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from app.services.db import DatabaseEngine, ManagedConnection
+from app.services.db import DatabaseEngine, ManagedConnection, database_unverified_public_context
 
 
 def utc_now() -> str:
