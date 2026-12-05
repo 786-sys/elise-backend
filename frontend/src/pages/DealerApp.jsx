@@ -42,9 +42,9 @@ function useLoad(loader, deps = []) {
   return { ...state, refresh };
 }
 
-function Header({ title, subtitle, onMenu }) {
+function Header({ title, subtitle, onMenu, organizationName }) {
   const { user, signOut } = useAuth();
-  return <header className="dealer-header"><button className="mobile-menu" onClick={onMenu}><Menu size={20}/></button><div><div className="header-kicker">HARBORLINE REALTY / WORKSPACE</div><h1>{title}</h1><p>{subtitle}</p></div><div className="header-actions"><button className="header-icon" title="Search"><Search size={18}/></button><button className="header-icon notification" title="Notifications"><Bell size={18}/><i/></button><button className="header-icon" title={`Sign out ${user?.email || ''}`} onClick={signOut}><LogOut size={18}/></button><div className="header-avatar">{(user?.email || 'HR').slice(0,2).toUpperCase()}</div></div></header>;
+  return <header className="dealer-header"><button className="mobile-menu" onClick={onMenu}><Menu size={20}/></button><div><div className="header-kicker">{organizationName ? organizationName.toUpperCase() : 'YOUR ORGANIZATION'} / WORKSPACE</div><h1>{title}</h1><p>{subtitle}</p></div><div className="header-actions"><button className="header-icon" title="Search"><Search size={18}/></button><button className="header-icon notification" title="Notifications"><Bell size={18}/><i/></button><button className="header-icon" title={`Sign out ${user?.email || ''}`} onClick={signOut}><LogOut size={18}/></button><div className="header-avatar">{(user?.email || 'HR').slice(0,2).toUpperCase()}</div></div></header>;
 }
 
 function StatCard({ label, value, change, icon: Icon, tint, foot }) {
@@ -189,6 +189,7 @@ function SettingsPage({ org, setOrg, organizations, addOrganization }) {
 }
 
 export default function DealerApp() {
+  const membership = useLoad(api.me, []);
   const [orgs, setOrgs] = useState(() => {
     try { return JSON.parse(localStorage.getItem('elise-demo-organizations')) || initialOrganizations; } catch { return initialOrganizations; }
   });
@@ -197,6 +198,23 @@ export default function DealerApp() {
   });
   const [orgMenu, setOrgMenu] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  useEffect(() => {
+    const membershipOrg = membership.data?.organization;
+    if (!membershipOrg?.id) return;
+    const actualOrg = {
+      id: membershipOrg.id,
+      name: membershipOrg.name,
+      plan: membershipOrg.role || 'member',
+      initials: (membershipOrg.name || 'EL').trim().split(/\\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase(),
+      color: '#6b65d9',
+    };
+    setOrgState(actualOrg);
+    setOrgs([actualOrg]);
+    localStorage.setItem('elise-active-organization', JSON.stringify(actualOrg));
+    localStorage.setItem('elise-demo-organizations', JSON.stringify([actualOrg]));
+  }, [membership.data]);
+
   const location = useLocation();
   const title = navGroups.flatMap((g) => g.items).find((item) => item.to === location.pathname)?.label || 'Workspace';
   const subtitle = ({ '/dealer': 'A clear view of what is happening across your property business.', '/dealer/inbox': 'See every customer conversation in one connected timeline.', '/dealer/leads': 'Keep customer details, requirements and follow-ups together.', '/dealer/properties': 'Review property inventory connected to Elise.', '/dealer/appointments': 'Stay on top of upcoming property viewings.', '/dealer/tasks': 'Organize the work that needs a human touch.', '/dealer/knowledge': 'Manage the information Elise uses to answer customers.', '/dealer/channels': 'Check your AI communication stack.', '/dealer/settings': 'Customize your organization workspace.' })[location.pathname] || 'Manage your ELISE AI workspace.';
@@ -210,6 +228,6 @@ export default function DealerApp() {
   return <div className="dealer-app">
     {mobileOpen && <button className="sidebar-scrim" onClick={() => setMobileOpen(false)} aria-label="Close menu"/>}
     <aside className={`dealer-sidebar ${mobileOpen ? 'mobile-open' : ''}`}><div className="sidebar-brand"><Brand/><span className="workspace-label">DEALER CONSOLE</span></div><div className="org-switch-wrap"><button className="org-switch" onClick={() => setOrgMenu(!orgMenu)}><span className="org-avatar" style={{ background: org.color }}>{org.initials}</span><span><b>{org.name}</b><small>{org.plan} workspace</small></span><ChevronDown size={15}/></button>{orgMenu && <div className="org-menu">{orgs.map((item) => <button key={item.id} onClick={() => setOrg(item)}><span className="org-avatar" style={{ background: item.color }}>{item.initials}</span><span>{item.name}</span>{org.id === item.id && <CheckCircle2 size={15}/>}</button>)}<button className="org-add" onClick={addOrganization}><Plus size={14}/> Add demo workspace</button></div>}</div><div className="sidebar-nav">{navGroups.map((group) => <div className="nav-group" key={group.label}><div className="nav-group-label">{group.label}</div>{group.items.map((item) => <NavLink key={item.to} to={item.to} end={item.end} onClick={() => setMobileOpen(false)} className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}><item.icon size={17}/><span>{item.label}</span>{item.badge && <i>{item.badge}</i>}</NavLink>)}</div>)}</div><div className="sidebar-bottom"><div className="sidebar-help"><span><CircleHelp size={17}/></span><div><b>Need a hand?</b><small>Visit the setup guide</small></div><ArrowUpRight size={14}/></div><div className="sidebar-user"><span className="user-avatar">HR</span><div><b>Workspace admin</b><small>Property team</small></div><MoreHorizontal size={17}/></div></div></aside>
-    <main className="dealer-main"><Header title={title} subtitle={subtitle} onMenu={() => setMobileOpen(true)}/><div className="tenant-notice"><ShieldCheck size={15}/><span><b>Multi-organization preview.</b> Workspace switching is UI-only today; the backend still uses a shared data store. Do not use this preview for real customer data across multiple dealers.</span><button onClick={() => window.open('http://127.0.0.1:8000/docs', '_blank')}>API docs <ExternalLink size={13}/></button></div><Routes><Route index element={<OverviewPage/>}/><Route path="inbox" element={<InboxPage/>}/><Route path="leads" element={<LeadsPage/>}/><Route path="properties" element={<PropertiesPage/>}/><Route path="appointments" element={<AppointmentsPage/>}/><Route path="tasks" element={<TasksPage/>}/><Route path="knowledge" element={<KnowledgePage/>}/><Route path="channels" element={<ChannelsPage/>}/><Route path="settings" element={<SettingsPage org={org} setOrg={setOrg} organizations={orgs} addOrganization={addOrganization}/>}/></Routes><footer className="dealer-footer"><Brand compact/><span>AI-powered operations for modern property teams.</span><span>ELISE AI · Workspace console</span></footer></main>
+    <main className="dealer-main"><Header title={title} subtitle={subtitle} organizationName={membership.data?.organization?.name} onMenu={() => setMobileOpen(true)}/><div className="tenant-notice"><ShieldCheck size={15}/><span><b>Secure organization workspace.</b> CRM data is scoped to the organization attached to your signed-in account. Switching between multiple memberships is not enabled in this interface yet.</span><button onClick={() => window.open(`${import.meta.env.VITE_API_ROOT || ''}/docs`, '_blank', 'noopener,noreferrer')}>API docs <ExternalLink size={13}/></button></div><Routes><Route index element={<OverviewPage/>}/><Route path="inbox" element={<InboxPage/>}/><Route path="leads" element={<LeadsPage/>}/><Route path="properties" element={<PropertiesPage/>}/><Route path="appointments" element={<AppointmentsPage/>}/><Route path="tasks" element={<TasksPage/>}/><Route path="knowledge" element={<KnowledgePage/>}/><Route path="channels" element={<ChannelsPage/>}/><Route path="settings" element={<SettingsPage org={org} setOrg={setOrg} organizations={orgs} addOrganization={addOrganization}/>}/></Routes><footer className="dealer-footer"><Brand compact/><span>AI-powered operations for modern property teams.</span><span>ELISE AI · Workspace console</span></footer></main>
   </div>;
 }
