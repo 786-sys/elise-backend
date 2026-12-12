@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { NavLink, Route, Routes, useLocation } from 'react-router-dom';
-import { Activity, ArrowDownRight, ArrowRight, ArrowUpRight, Bell, BookOpen, Building2, CalendarDays, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Clock3, Command, FileText, Filter, Headphones, Inbox, LayoutDashboard, LogOut, Mail, MapPin, Menu, MessageCircle, MoreHorizontal, Plus, Search, Settings, ShieldCheck, Sparkles, Users, X, Mic, RefreshCw, CircleDot, ExternalLink, UploadCloud, Phone, SlidersHorizontal } from 'lucide-react';
+import { Activity, ArrowDownRight, ArrowRight, ArrowUpRight, Bell, BookOpen, Building2, CalendarDays, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Clock3, Command, FileText, Filter, Headphones, Inbox, LayoutDashboard, LogOut, Mail, Menu, MessageCircle, MoreHorizontal, Plus, Search, Settings, ShieldCheck, Sparkles, Users, X, Mic, RefreshCw, CircleDot, ExternalLink, UploadCloud, Phone, SlidersHorizontal } from 'lucide-react';
 import Brand from '../components/Brand.jsx';
 import { api } from '../lib/api.js';
 import { useAuth } from '../auth/AuthProvider.jsx';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis } from 'recharts';
 
-const initialOrganizations = [
-  { id: 'harborline', name: 'Harborline Realty', plan: 'Growth', initials: 'HR', color: '#6b65d9' },
-  { id: 'northstar', name: 'Northstar Properties', plan: 'Demo workspace', initials: 'NP', color: '#bf835a' },
-];
+const organizationColors = ['#6b65d9', '#bf835a', '#5e9b93', '#9a6db3', '#537ca6'];
+const toOrganizationView = (item, index) => ({
+  ...item,
+  plan: item.role || 'Workspace member',
+  initials: (item.name || 'EL').trim().split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase(),
+  color: organizationColors[index % organizationColors.length],
+});
 const navGroups = [
   { label: 'WORKSPACE', items: [
     { to: '/dealer', label: 'Overview', icon: LayoutDashboard, end: true },
@@ -42,9 +45,9 @@ function useLoad(loader, deps = []) {
   return { ...state, refresh };
 }
 
-function Header({ title, subtitle, onMenu, organizationName }) {
+function Header({ title, subtitle, onMenu }) {
   const { user, signOut } = useAuth();
-  return <header className="dealer-header"><button className="mobile-menu" onClick={onMenu}><Menu size={20}/></button><div><div className="header-kicker">{organizationName ? organizationName.toUpperCase() : 'YOUR ORGANIZATION'} / WORKSPACE</div><h1>{title}</h1><p>{subtitle}</p></div><div className="header-actions"><button className="header-icon" title="Search"><Search size={18}/></button><button className="header-icon notification" title="Notifications"><Bell size={18}/><i/></button><button className="header-icon" title={`Sign out ${user?.email || ''}`} onClick={signOut}><LogOut size={18}/></button><div className="header-avatar">{(user?.email || 'HR').slice(0,2).toUpperCase()}</div></div></header>;
+  return <header className="dealer-header"><button className="mobile-menu" onClick={onMenu}><Menu size={20}/></button><div><div className="header-kicker">HARBORLINE REALTY / WORKSPACE</div><h1>{title}</h1><p>{subtitle}</p></div><div className="header-actions"><button className="header-icon" title="Search"><Search size={18}/></button><button className="header-icon notification" title="Notifications"><Bell size={18}/><i/></button><button className="header-icon" title={`Sign out ${user?.email || ''}`} onClick={signOut}><LogOut size={18}/></button><div className="header-avatar">{(user?.email || 'HR').slice(0,2).toUpperCase()}</div></div></header>;
 }
 
 function StatCard({ label, value, change, icon: Icon, tint, foot }) {
@@ -137,144 +140,7 @@ function InboxPage() {
 
 function PropertiesPage() {
   const data = useLoad(api.properties, []);
-  const [showCreate, setShowCreate] = useState(false);
-  const [unitProperty, setUnitProperty] = useState(null);
-  const [saving, setSaving] = useState(false);
-  const [createError, setCreateError] = useState('');
-  const [unitError, setUnitError] = useState('');
-  const [propertyForm, setPropertyForm] = useState({
-    name: '', locality: '', address: '', property_type: 'Residential', description: '',
-  });
-  const [unitForm, setUnitForm] = useState({
-    unit_code: '', bedrooms: '2', bathrooms: '1', area_sqft: '', monthly_rent: '',
-    availability: 'available', floor_number: '',
-  });
-
-  const saveProperty = async (event) => {
-    event.preventDefault();
-    setSaving(true); setCreateError('');
-    try {
-      await api.post('/api/v1/crm/properties', {
-        ...propertyForm,
-        name: propertyForm.name.trim(),
-        locality: propertyForm.locality.trim(),
-        address: propertyForm.address.trim(),
-        description: propertyForm.description.trim() || null,
-      });
-      setShowCreate(false);
-      setPropertyForm({ name: '', locality: '', address: '', property_type: 'Residential', description: '' });
-      await data.refresh();
-    } catch (error) {
-      setCreateError(error.message);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const saveUnit = async (event) => {
-    event.preventDefault();
-    if (!unitProperty) return;
-    setSaving(true); setUnitError('');
-    try {
-      await api.post('/api/v1/crm/properties/' + encodeURIComponent(unitProperty.id) + '/units', {
-        unit_code: unitForm.unit_code.trim(),
-        bedrooms: Number(unitForm.bedrooms),
-        bathrooms: Number(unitForm.bathrooms),
-        area_sqft: Number(unitForm.area_sqft),
-        monthly_rent: Number(unitForm.monthly_rent),
-        availability: unitForm.availability,
-        floor_number: unitForm.floor_number === '' ? null : Number(unitForm.floor_number),
-      });
-      setUnitProperty(null);
-      setUnitForm({ unit_code: '', bedrooms: '2', bathrooms: '1', area_sqft: '', monthly_rent: '', availability: 'available', floor_number: '' });
-      await data.refresh();
-    } catch (error) {
-      setUnitError(error.message);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const properties = data.data?.items || [];
-  return <div className="dealer-content">
-    <div className="page-toolbar">
-      <div><h2>Properties</h2><p>Manage your organization's property inventory and individual units.</p></div>
-      <div className="toolbar-actions">
-        <span className="record-count">{properties.length} properties</span>
-        <button className="button button-primary button-small" onClick={() => { setCreateError(''); setShowCreate(true); }}><Plus size={15}/> Add property</button>
-        <button className="button button-outline button-small" onClick={data.refresh}><RefreshCw size={14}/> Refresh</button>
-      </div>
-    </div>
-    {data.loading ? <div className="loading-panel">Loading properties…</div> : data.error ? <div className="error-panel">{data.error}</div> : properties.length ? <div className="dealer-property-grid">
-      {properties.map((property) => <article className="panel dealer-property" key={property.id}>
-        <div className="dealer-property-visual"><Building2 size={30}/><span>{property.available_units ?? 0} available</span></div>
-        <div className="dealer-property-body">
-          <div className="property-location"><MapPin size={14}/>{property.locality}</div>
-          <h3>{property.name}</h3>
-          <p>{property.address}</p>
-          <div className="inventory-stats">
-            <span><b>{property.total_units ?? property.units?.length ?? 0}</b><small>Total units</small></span>
-            <span><b>{property.available_units ?? 0}</b><small>Available</small></span>
-          </div>
-          <div className="unit-list">{(property.units || []).slice(0, 4).map((unit) => <div key={unit.id}>
-            <span>{unit.unit_code} · {unit.bedrooms} BHK</span>
-            <b>{money(unit.monthly_rent)}/mo</b>
-            <i className={'unit-status unit-' + unit.availability}>{unit.availability}</i>
-          </div>)}</div>
-          <button className="button button-outline button-small" onClick={() => { setUnitError(''); setUnitProperty(property); }}><Plus size={14}/> Add unit</button>
-        </div>
-      </article>)}
-    </div> : <section className="panel empty-state">
-      <Building2 size={28}/>
-      <h3>No properties added yet</h3>
-      <p>Add your first VESIT property to start building the inventory available to Elise AI.</p>
-      <button className="button button-primary button-small" onClick={() => setShowCreate(true)}><Plus size={15}/> Add your first property</button>
-    </section>}
-
-    {showCreate && <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setShowCreate(false); }}>
-      <form className="conversation-modal lead-create-modal" onSubmit={saveProperty}>
-        <header className="modal-header">
-          <div className="assistant-avatar"><Building2 size={19}/></div>
-          <div><strong>Add a property</strong><span>Save a property to the VESIT organization inventory</span></div>
-          <button type="button" className="modal-close" onClick={() => setShowCreate(false)}><X size={18}/></button>
-        </header>
-        <div className="modal-content">
-          <div className="form-grid">
-            <label className="field full-field">Property name<input required minLength="2" maxLength="160" value={propertyForm.name} onChange={(e) => setPropertyForm((old) => ({ ...old, name: e.target.value }))} placeholder="e.g. VESIT Heights"/></label>
-            <label className="field">Locality<input required minLength="2" maxLength="120" value={propertyForm.locality} onChange={(e) => setPropertyForm((old) => ({ ...old, locality: e.target.value }))} placeholder="Chembur"/></label>
-            <label className="field">Property type<select value={propertyForm.property_type} onChange={(e) => setPropertyForm((old) => ({ ...old, property_type: e.target.value }))}><option>Residential</option><option>Commercial</option><option>Plot</option><option>Other</option></select></label>
-            <label className="field full-field">Full address<input required minLength="4" maxLength="300" value={propertyForm.address} onChange={(e) => setPropertyForm((old) => ({ ...old, address: e.target.value }))} placeholder="Building, street, locality, city"/></label>
-            <label className="field full-field">Description<textarea rows="3" maxLength="2000" value={propertyForm.description} onChange={(e) => setPropertyForm((old) => ({ ...old, description: e.target.value }))} placeholder="Property highlights, amenities and nearby landmarks"/></label>
-          </div>
-          {createError && <div className="inline-error">{createError}</div>}
-          <button className="button button-primary button-wide" disabled={saving}>{saving ? 'Saving property…' : 'Save property'} <ArrowRight size={15}/></button>
-        </div>
-      </form>
-    </div>}
-
-    {unitProperty && <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setUnitProperty(null); }}>
-      <form className="conversation-modal lead-create-modal" onSubmit={saveUnit}>
-        <header className="modal-header">
-          <div className="assistant-avatar"><Building2 size={19}/></div>
-          <div><strong>Add a unit</strong><span>{unitProperty.name}</span></div>
-          <button type="button" className="modal-close" onClick={() => setUnitProperty(null)}><X size={18}/></button>
-        </header>
-        <div className="modal-content">
-          <div className="form-grid">
-            <label className="field">Unit / flat number<input required maxLength="40" value={unitForm.unit_code} onChange={(e) => setUnitForm((old) => ({ ...old, unit_code: e.target.value }))} placeholder="e.g. A-1204"/></label>
-            <label className="field">Bedrooms (BHK)<input type="number" required min="1" max="10" value={unitForm.bedrooms} onChange={(e) => setUnitForm((old) => ({ ...old, bedrooms: e.target.value }))}/></label>
-            <label className="field">Bathrooms<input type="number" required min="1" max="10" value={unitForm.bathrooms} onChange={(e) => setUnitForm((old) => ({ ...old, bathrooms: e.target.value }))}/></label>
-            <label className="field">Area (sq. ft.)<input type="number" required min="1" max="100000" value={unitForm.area_sqft} onChange={(e) => setUnitForm((old) => ({ ...old, area_sqft: e.target.value }))} placeholder="850"/></label>
-            <label className="field">Monthly rent (₹)<input type="number" required min="0" value={unitForm.monthly_rent} onChange={(e) => setUnitForm((old) => ({ ...old, monthly_rent: e.target.value }))} placeholder="42000"/></label>
-            <label className="field">Floor number<input type="number" min="-10" max="300" value={unitForm.floor_number} onChange={(e) => setUnitForm((old) => ({ ...old, floor_number: e.target.value }))} placeholder="12"/></label>
-            <label className="field full-field">Availability<select value={unitForm.availability} onChange={(e) => setUnitForm((old) => ({ ...old, availability: e.target.value }))}><option value="available">Available</option><option value="reserved">Reserved</option><option value="occupied">Occupied</option><option value="maintenance">Maintenance</option></select></label>
-          </div>
-          {unitError && <div className="inline-error">{unitError}</div>}
-          <button className="button button-primary button-wide" disabled={saving}>{saving ? 'Saving unit…' : 'Save unit'} <ArrowRight size={15}/></button>
-        </div>
-      </form>
-    </div>}
-  </div>;
+  return <div className="dealer-content"><div className="page-toolbar"><div><h2>Properties</h2><p>Inventory connected to Elise's property knowledge and scheduling workflow.</p></div><button className="button button-outline button-small" onClick={data.refresh}><RefreshCw size={14}/> Refresh inventory</button></div>{data.loading ? <div className="loading-panel">Loading properties…</div> : data.error ? <div className="error-panel">{data.error}</div> : <div className="dealer-property-grid">{(data.data?.items || []).map((property) => <article className="panel dealer-property" key={property.id}><div className="dealer-property-visual"><Building2 size={30}/><span>{property.available_units ?? 0} available</span></div><div className="dealer-property-body"><div className="property-location"><MapPin size={14}/>{property.locality}</div><h3>{property.name}</h3><p>{property.address}</p><div className="inventory-stats"><span><b>{property.total_units}</b><small>Total units</small></span><span><b>{property.available_units ?? 0}</b><small>Available</small></span></div><div className="unit-list">{(property.units || []).slice(0, 4).map((unit) => <div key={unit.id}><span>{unit.unit_code} · {unit.bedrooms} BHK</span><b>{money(unit.monthly_rent)}/mo</b><i className={`unit-status unit-${unit.availability}`}>{unit.availability}</i></div>)}</div></div></article>)}</div>}</div>;
 }
 
 function AppointmentsPage() {
@@ -317,54 +183,86 @@ function ChannelsPage() {
   return <div className="dealer-content"><div className="page-toolbar"><div><h2>Channels & integrations</h2><p>Monitor the communication providers connected to your ELISE workspace.</p></div><button className="button button-outline button-small" onClick={() => { status.refresh(); health.refresh(); }}><RefreshCw size={14}/> Refresh status</button></div><div className="integration-grid">{rows.map((row) => <article className="panel integration-card" key={row.name}><div className="integration-top"><span className="integration-icon"><row.icon size={19}/></span><span className={`integration-status ${row.configured ? 'is-connected' : 'is-pending'}`}><i/>{row.configured ? 'Configured' : 'Needs setup'}</span></div><h3>{row.name}</h3><b>{row.provider}</b><p>{row.detail}</p></article>)}</div><section className="panel runtime-panel"><div><h3>Backend runtime</h3><p>Live status from the FastAPI service.</p></div><div className="runtime-values"><span><small>API status</small><b>{h.status || '—'}</b></span><span><small>Database</small><b>{h.database || '—'}</b></span><span><small>LangGraph</small><b>{h.langgraph || '—'}</b></span><span><small>Outbound delivery</small><b>{s.outbound_delivery_enabled ? 'Enabled' : 'Demo mode'}</b></span></div></section></div>;
 }
 
-function SettingsPage({ org, setOrg, organizations, addOrganization }) {
-  const [name, setName] = useState(org.name);
-  const [success, setSuccess] = useState(false);
-  useEffect(() => setName(org.name), [org.name]);
-  const save = () => { setOrg({ ...org, name: name.trim() || org.name }); setSuccess(true); setTimeout(() => setSuccess(false), 2400); };
-  return <div className="dealer-content"><div className="page-toolbar"><div><h2>Organization settings</h2><p>Manage the identity and workspace presentation for this property team.</p></div></div><div className="settings-grid"><section className="panel settings-panel"><div className="eyebrow eyebrow-muted">WORKSPACE PROFILE</div><h3>Organization identity</h3><label className="field">Organization name<input value={name} onChange={(e) => setName(e.target.value)}/></label><label className="field">Platform branding<input value="ELISE AI" disabled/></label><label className="field">Workspace ID<input value={org.id} disabled/></label><button className="button button-primary button-small" onClick={save}>Save workspace details</button>{success && <div className="success-panel"><CheckCircle2 size={16}/> Workspace display name saved in this browser.</div>}</section><section className="panel settings-panel"><div className="eyebrow eyebrow-muted">ORGANIZATION WORKSPACES</div><h3>Workspace switcher</h3><p className="settings-note">The interface supports multiple organization workspaces. The current backend API has not yet implemented tenant-level data isolation, so this switcher is currently a UI preview.</p>{organizations.map((item) => <button className={`org-list-row ${org.id === item.id ? 'active' : ''}`} key={item.id} onClick={() => setOrg(item)}><span className="org-avatar" style={{ background: item.color }}>{item.initials}</span><span><b>{item.name}</b><small>{item.plan}</small></span>{org.id === item.id && <CheckCircle2 size={17}/>}</button>)}<button className="button button-outline button-small" onClick={addOrganization}><Plus size={15}/> Add demo workspace</button></section></div></div>;
+function SettingsPage({ org, setOrg, organizations }) {
+  return <div className="dealer-content"><div className="page-toolbar"><div><h2>Organization settings</h2><p>Review the workspace connected to your signed-in account.</p></div></div><div className="settings-grid"><section className="panel settings-panel"><div className="eyebrow eyebrow-muted">WORKSPACE PROFILE</div><h3>Organization identity</h3><label className="field">Organization name<input value={org.name || ''} disabled readOnly/></label><label className="field">Workspace slug<input value={org.slug || ''} disabled readOnly/></label><label className="field">Workspace ID<input value={org.id} disabled readOnly/></label><label className="field">Your role<input value={org.role || 'member'} disabled readOnly/></label><p className="settings-note">Workspace membership and identity are managed by the organization owner. Changes are not stored only in this browser.</p></section><section className="panel settings-panel"><div className="eyebrow eyebrow-muted">YOUR ORGANIZATIONS</div><h3>Switch workspace</h3><p className="settings-note">Switching changes the organization ID sent with authenticated API requests. The server verifies your active membership before returning any data.</p>{organizations.map((item) => <button className={`org-list-row ${org.id === item.id ? 'active' : ''}`} key={item.id} onClick={() => setOrg(item)}><span className="org-avatar" style={{ background: item.color }}>{item.initials}</span><span><b>{item.name}</b><small>{item.role}</small></span>{org.id === item.id && <CheckCircle2 size={17}/>}</button>)}</section></div></div>;
 }
 
 export default function DealerApp() {
-  const membership = useLoad(api.me, []);
-  const [orgs, setOrgs] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('elise-demo-organizations')) || initialOrganizations; } catch { return initialOrganizations; }
-  });
-  const [org, setOrgState] = useState(() => {
-    try { const saved = JSON.parse(localStorage.getItem('elise-active-organization')); return saved || initialOrganizations[0]; } catch { return initialOrganizations[0]; }
-  });
+  const [orgs, setOrgs] = useState([]);
+  const [org, setOrgState] = useState(null);
+  const [orgError, setOrgError] = useState('');
+  const [orgLoading, setOrgLoading] = useState(true);
   const [orgMenu, setOrgMenu] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const location = useLocation();
 
   useEffect(() => {
-    const membershipOrg = membership.data?.organization;
-    if (!membershipOrg?.id) return;
-    const actualOrg = {
-      id: membershipOrg.id,
-      name: membershipOrg.name,
-      plan: membershipOrg.role || 'member',
-      initials: (membershipOrg.name || 'EL').trim().split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase(),
-      color: '#6b65d9',
-    };
-    setOrgState(actualOrg);
-    setOrgs([actualOrg]);
-    localStorage.setItem('elise-active-organization', JSON.stringify(actualOrg));
-    localStorage.setItem('elise-demo-organizations', JSON.stringify([actualOrg]));
-  }, [membership.data]);
+    let active = true;
+    api.organizations().then((data) => {
+      if (!active) return;
+      const items = (data.items || []).map(toOrganizationView);
+      setOrgs(items);
+      if (!items.length) {
+        setOrgError('Your account is not connected to an active organization. Ask an owner to check your membership.');
+        return;
+      }
+      const savedId = localStorage.getItem('elise-active-organization-id');
+      const selected = items.find((item) => item.id === savedId) || items[0];
+      setOrgState(selected);
+      localStorage.setItem('elise-active-organization-id', selected.id);
+    }).catch((error) => {
+      if (active) setOrgError(error.message || 'Could not load your organizations.');
+    }).finally(() => {
+      if (active) setOrgLoading(false);
+    });
+    return () => { active = false; };
+  }, []);
 
-  const location = useLocation();
-  const title = navGroups.flatMap((g) => g.items).find((item) => item.to === location.pathname)?.label || 'Workspace';
-  const subtitle = ({ '/dealer': 'A clear view of what is happening across your property business.', '/dealer/inbox': 'See every customer conversation in one connected timeline.', '/dealer/leads': 'Keep customer details, requirements and follow-ups together.', '/dealer/properties': 'Review property inventory connected to Elise.', '/dealer/appointments': 'Stay on top of upcoming property viewings.', '/dealer/tasks': 'Organize the work that needs a human touch.', '/dealer/knowledge': 'Manage the information Elise uses to answer customers.', '/dealer/channels': 'Check your AI communication stack.', '/dealer/settings': 'Customize your organization workspace.' })[location.pathname] || 'Manage your ELISE AI workspace.';
-  const setOrg = (next) => { setOrgState(next); localStorage.setItem('elise-active-organization', JSON.stringify(next)); setOrgMenu(false); };
-  const addOrganization = () => {
-    const name = window.prompt('Name your demo organization');
-    if (!name?.trim()) return;
-    const created = { id: `demo-${Date.now()}`, name: name.trim(), plan: 'Demo workspace', initials: name.trim().split(/\s+/).map((s) => s[0]).slice(0, 2).join('').toUpperCase(), color: '#5e9b93' };
-    const next = [...orgs, created]; setOrgs(next); localStorage.setItem('elise-demo-organizations', JSON.stringify(next)); setOrg(created);
+  const title = navGroups.flatMap((group) => group.items).find((item) => item.to === location.pathname)?.label || 'Workspace';
+  const subtitle = ({ '/dealer': 'A clear view of what is happening across your property business.', '/dealer/inbox': 'See every customer conversation in one connected timeline.', '/dealer/leads': 'Keep customer details, requirements and follow-ups together.', '/dealer/properties': 'Review property inventory connected to Elise.', '/dealer/appointments': 'Stay on top of upcoming property viewings.', '/dealer/tasks': 'Organize the work that needs a human touch.', '/dealer/knowledge': 'Manage the information Elise uses to answer customers.', '/dealer/channels': 'Check your AI communication stack.', '/dealer/settings': 'Review your organization workspace.' })[location.pathname] || 'Manage your ELISE AI workspace.';
+
+  const setOrg = (next) => {
+    setOrgState(next);
+    localStorage.setItem('elise-active-organization-id', next.id);
+    setOrgMenu(false);
   };
+
+  if (orgLoading) {
+    return <div className="auth-shell"><section className="auth-card"><Brand/><p className="auth-copy">Loading your secure workspace…</p></section></div>;
+  }
+  if (orgError || !org) {
+    return <div className="auth-shell"><section className="auth-card"><Brand/><p className="header-kicker">ELISE AI WORKSPACE</p><h1>Workspace unavailable</h1><p className="auth-message" role="alert">{orgError || 'No active organization is available.'}</p><p className="auth-copy">Sign out and check that your account has an active organization membership and that migration 0005 has been applied.</p></section></div>;
+  }
+
   return <div className="dealer-app">
     {mobileOpen && <button className="sidebar-scrim" onClick={() => setMobileOpen(false)} aria-label="Close menu"/>}
-    <aside className={`dealer-sidebar ${mobileOpen ? 'mobile-open' : ''}`}><div className="sidebar-brand"><Brand/><span className="workspace-label">DEALER CONSOLE</span></div><div className="org-switch-wrap"><button className="org-switch" onClick={() => setOrgMenu(!orgMenu)}><span className="org-avatar" style={{ background: org.color }}>{org.initials}</span><span><b>{org.name}</b><small>{org.plan} workspace</small></span><ChevronDown size={15}/></button>{orgMenu && <div className="org-menu">{orgs.map((item) => <button key={item.id} onClick={() => setOrg(item)}><span className="org-avatar" style={{ background: item.color }}>{item.initials}</span><span>{item.name}</span>{org.id === item.id && <CheckCircle2 size={15}/>}</button>)}<button className="org-add" onClick={addOrganization}><Plus size={14}/> Add demo workspace</button></div>}</div><div className="sidebar-nav">{navGroups.map((group) => <div className="nav-group" key={group.label}><div className="nav-group-label">{group.label}</div>{group.items.map((item) => <NavLink key={item.to} to={item.to} end={item.end} onClick={() => setMobileOpen(false)} className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}><item.icon size={17}/><span>{item.label}</span>{item.badge && <i>{item.badge}</i>}</NavLink>)}</div>)}</div><div className="sidebar-bottom"><div className="sidebar-help"><span><CircleHelp size={17}/></span><div><b>Need a hand?</b><small>Visit the setup guide</small></div><ArrowUpRight size={14}/></div><div className="sidebar-user"><span className="user-avatar">HR</span><div><b>Workspace admin</b><small>Property team</small></div><MoreHorizontal size={17}/></div></div></aside>
-    <main className="dealer-main"><Header title={title} subtitle={subtitle} organizationName={membership.data?.organization?.name} onMenu={() => setMobileOpen(true)}/><div className="tenant-notice"><ShieldCheck size={15}/><span><b>Secure organization workspace.</b> CRM data is scoped to the organization attached to your signed-in account. Switching between multiple memberships is not enabled in this interface yet.</span><button onClick={() => window.open(`${import.meta.env.VITE_API_ROOT || ''}/docs`, '_blank', 'noopener,noreferrer')}>API docs <ExternalLink size={13}/></button></div><Routes><Route index element={<OverviewPage/>}/><Route path="inbox" element={<InboxPage/>}/><Route path="leads" element={<LeadsPage/>}/><Route path="properties" element={<PropertiesPage/>}/><Route path="appointments" element={<AppointmentsPage/>}/><Route path="tasks" element={<TasksPage/>}/><Route path="knowledge" element={<KnowledgePage/>}/><Route path="channels" element={<ChannelsPage/>}/><Route path="settings" element={<SettingsPage org={org} setOrg={setOrg} organizations={orgs} addOrganization={addOrganization}/>}/></Routes><footer className="dealer-footer"><Brand compact/><span>AI-powered operations for modern property teams.</span><span>ELISE AI · Workspace console</span></footer></main>
+    <aside className={`dealer-sidebar ${mobileOpen ? 'mobile-open' : ''}`}>
+      <div className="sidebar-brand"><Brand/><span className="workspace-label">DEALER CONSOLE</span></div>
+      <div className="org-switch-wrap">
+        <button className="org-switch" onClick={() => setOrgMenu(!orgMenu)}>
+          <span className="org-avatar" style={{ background: org.color }}>{org.initials}</span>
+          <span><b>{org.name}</b><small>{org.role} workspace</small></span><ChevronDown size={15}/>
+        </button>
+        {orgMenu && <div className="org-menu">{orgs.map((item) => <button key={item.id} onClick={() => setOrg(item)}><span className="org-avatar" style={{ background: item.color }}>{item.initials}</span><span>{item.name}</span>{org.id === item.id && <CheckCircle2 size={15}/>}</button>)}</div>}
+      </div>
+      <div className="sidebar-nav">{navGroups.map((group) => <div className="nav-group" key={group.label}><div className="nav-group-label">{group.label}</div>{group.items.map((item) => <NavLink key={item.to} to={item.to} end={item.end} onClick={() => setMobileOpen(false)} className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}><item.icon size={17}/><span>{item.label}</span>{item.badge && <i>{item.badge}</i>}</NavLink>)}</div>)}</div>
+      <div className="sidebar-bottom"><div className="sidebar-help"><span><CircleHelp size={17}/></span><div><b>Need a hand?</b><small>Visit the setup guide</small></div><ArrowUpRight size={14}/></div><div className="sidebar-user"><span className="user-avatar">{org.initials}</span><div><b>{org.name}</b><small>{org.role}</small></div><MoreHorizontal size={17}/></div></div>
+    </aside>
+    <main className="dealer-main">
+      <Header title={title} subtitle={subtitle} onMenu={() => setMobileOpen(true)}/>
+      <div className="tenant-notice"><ShieldCheck size={15}/><span><b>Organization isolation is active.</b> Every authenticated API request is checked against your signed-in membership and selected workspace.</span><button onClick={() => window.open(`${import.meta.env.VITE_API_ROOT || ''}/docs`, '_blank', 'noopener,noreferrer')}>API docs <ExternalLink size={13}/></button></div>
+      <Routes key={org.id}>
+        <Route index element={<OverviewPage/>}/>
+        <Route path="inbox" element={<InboxPage/>}/>
+        <Route path="leads" element={<LeadsPage/>}/>
+        <Route path="properties" element={<PropertiesPage/>}/>
+        <Route path="appointments" element={<AppointmentsPage/>}/>
+        <Route path="tasks" element={<TasksPage/>}/>
+        <Route path="knowledge" element={<KnowledgePage/>}/>
+        <Route path="channels" element={<ChannelsPage/>}/>
+        <Route path="settings" element={<SettingsPage org={org} setOrg={setOrg} organizations={orgs}/>}/>
+      </Routes>
+      <footer className="dealer-footer"><Brand compact/><span>AI-powered operations for modern property teams.</span><span>ELISE AI · Workspace console</span></footer>
+    </main>
   </div>;
 }

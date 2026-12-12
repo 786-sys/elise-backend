@@ -81,6 +81,29 @@ class TestDatabaseReliability(unittest.TestCase):
             self.assertEqual(b["status"], "confirmed")
             store.database_engine.dispose()
 
+    def test_outbound_delivery_state_is_persisted_for_retry(self):
+        with TemporaryDirectory() as temp:
+            store = ConversationStore(Path(temp) / "delivery.db")
+            _, conversation_id = customer_and_conversation(store)
+            message_id = store.add_message(
+                conversation_id,
+                "sms",
+                "outbound",
+                "Your viewing is confirmed.",
+                delivery_status="pending",
+            )
+            store.update_message_delivery(message_id, "failed", error="Provider unavailable")
+            failed = store.get_last_outbound_message(conversation_id)
+            self.assertEqual(failed["id"], message_id)
+            self.assertEqual(failed["delivery_status"], "failed")
+            self.assertEqual(failed["delivery_attempts"], 1)
+            store.update_message_delivery(message_id, "sent", provider_message_id="SM-provider-id")
+            sent = store.get_last_outbound_message(conversation_id)
+            self.assertEqual(sent["delivery_status"], "sent")
+            self.assertEqual(sent["provider_message_id"], "SM-provider-id")
+            self.assertEqual(sent["delivery_attempts"], 2)
+            store.database_engine.dispose()
+
     def test_database_backup_creates_consistent_copy(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)
@@ -115,3 +138,27 @@ class TestDatabaseReliability(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_postgres_qmark_translation_ignores_sql_literals_identifiers_and_comments():
+    from app.services.db import ManagedConnection
+
+    statement = "SELECT '?' AS question, \"?column\" FROM sample WHERE id = ? -- ?\nAND note = 'it''s ?' /* ? */ AND other = ?"
+    translated = ManagedConnection._postgres_sql(statement)
+    assert translated == "SELECT '?' AS question, \"?column\" FROM sample WHERE id = %s -- ?\nAND note = 'it''s ?' /* ? */ AND other = %s"
+
+
+def test_postgres_qmark_translation_ignores_dollar_quoted_body():
+    from app.services.db import ManagedConnection
+
+    statement = "SELECT $$?$$, $body$?; ?$body$ FROM sample WHERE id = ?"
+    translated = ManagedConnection._postgres_sql(statement)
+    assert translated == "SELECT $$?$$, $body$?; ?$body$ FROM sample WHERE id = %s"
+
+
+def test_postgres_qmark_translation_handles_escape_strings():
+    from app.services.db import ManagedConnection
+
+    statement = "SELECT E'escaped \\\'? value' AS text_value WHERE id = ?"
+    translated = ManagedConnection._postgres_sql(statement)
+    assert translated == "SELECT E'escaped \\\'? value' AS text_value WHERE id = %s"

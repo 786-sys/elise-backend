@@ -40,7 +40,7 @@ The dealer console uses the existing CRM APIs for dashboard KPIs, leads, propert
 
 ## Important multi-organization limitation
 
-The UI includes organization workspace switching and organization-branded workspace settings as a multi-organization product preview. The current backend schema and API routes are still single-tenant/shared. Organization switching in this UI is local browser state only; it does **not** isolate database records. Do not use real multi-dealer data until backend tenant IDs, tenant-scoped queries, authentication/authorization and Supabase Row Level Security policies are implemented.
+The dealer workspace selector loads the signed-in user’s active organization memberships from `GET /api/v1/organizations` and sends the selected organization ID in `X-Organization-ID`. This UI switcher relies on the Supabase migrations and RLS policies described in the root `AUTH_SETUP.md`; it is not a substitute for applying and testing those migrations in the target project. The public customer portal remains public and should be protected with CDN/WAF rate limits and bot controls before launch.
 
 ## Channel limitations
 

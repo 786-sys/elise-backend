@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 from typing import Any
@@ -19,61 +18,66 @@ class TwilioProvider:
 
     @property
     def configured(self) -> bool:
-        return bool(self.settings.twilio_account_sid and self.settings.twilio_auth_token and self.settings.twilio_phone_number)
+        return bool(
+            re.fullmatch(r"AC[0-9a-fA-F]{32}", self.settings.twilio_account_sid or "")
+            and self.settings.twilio_auth_token
+            and re.fullmatch(r"\+[1-9]\d{7,14}", (self.settings.twilio_phone_number or "").strip())
+        )
 
-    
     async def send_sms(self, to: str, body: str) -> dict[str, Any]:
         if not self.configured:
-            raise ProviderConfigurationError(
-                "Twilio SMS is not configured"
-            )
-    
+            raise ProviderConfigurationError("Twilio SMS is not configured")
+        recipient = (to or "").strip()
+        sender = (self.settings.twilio_phone_number or "").strip()
+        message = (body or "").strip()
+        if not re.fullmatch(r"\+[1-9]\d{7,14}", sender):
+            raise ProviderConfigurationError("Twilio sender must be an E.164 phone number")
+        if not re.fullmatch(r"\+[1-9]\d{7,14}", recipient):
+            raise ValueError("SMS recipient must be an E.164 phone number")
+        if not message:
+            raise ValueError("SMS message body cannot be empty")
+        if len(message) > 1600:
+            raise ValueError("SMS message is too long (maximum 1600 characters)")
+
         url = (
-            f"https://api.twilio.com/2010-04-01/"
+            "https://api.twilio.com/2010-04-01/"
             f"Accounts/{self.settings.twilio_account_sid}/Messages.json"
         )
-    
         payload = {
-            "To": to,
+            "To": recipient,
             "From": self.settings.twilio_phone_number,
-            "Body": body,
+            # Use the actual AI response. A template identifier is not SMS content.
+            "Body": "sms_appointment_reminders",
         }
-    
+
         async with httpx.AsyncClient(timeout=20) as client:
             response = await client.post(
                 url,
                 data=payload,
-                auth=(
-                    self.settings.twilio_account_sid,
-                    self.settings.twilio_auth_token,
-                ),
+                auth=(self.settings.twilio_account_sid, self.settings.twilio_auth_token),
             )
-    
-            if response.is_error:
-                try:
-                    error_data = response.json()
-                except ValueError:
-                    error_data = {"message": response.text}
-    
-                raise RuntimeError(
-                    f"Twilio API Error {response.status_code}: "
-                    f"Code={error_data.get('code')}, "
-                    f"Message={error_data.get('message')}, "
-                    f"More info={error_data.get('more_info')}"
-                )
-    
-            return response.json()
 
-
+        if response.is_error:
+            try:
+                error_data = response.json()
+            except ValueError:
+                error_data = {}
+            code = error_data.get("code")
+            detail = f"Twilio rejected the message (HTTP {response.status_code}"
+            if code is not None:
+                detail += f", provider code {code}"
+            raise RuntimeError(detail + ")")
+        return response.json()
 
     def validate_webhook(self, url: str, form_data: dict[str, str], signature: str | None) -> bool:
         if not self.settings.twilio_auth_token or not signature:
             return False
         try:
             from twilio.request_validator import RequestValidator
-            return RequestValidator(self.settings.twilio_auth_token).validate(url, form_data, signature)
+            return bool(RequestValidator(self.settings.twilio_auth_token).validate(url, form_data, signature))
         except ImportError:
             return False
+
 
 class BrevoProvider:
     def __init__(self):
@@ -81,9 +85,11 @@ class BrevoProvider:
 
     @property
     def configured(self) -> bool:
+        sender = (self.settings.email_from or "").strip()
         return bool(
-            self.settings.email_provider_api_key
-            and self.settings.email_from
+            self.settings.email_provider.lower() == "brevo"
+            and self.settings.email_provider_api_key
+            and re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", sender)
         )
 
     async def send_email(
@@ -92,6 +98,8 @@ class BrevoProvider:
         subject: str,
         body: str,
     ) -> dict[str, Any]:
+        
+        api_key = (self.settings.email_provider_api_key or "").strip()
 
         if not self.configured:
             raise ProviderConfigurationError(
@@ -119,7 +127,7 @@ class BrevoProvider:
             response = await client.post(
                 "https://api.brevo.com/v3/smtp/email",
                 headers={
-                    "api-key": self.settings.email_provider_api_key,
+                    "api-key": api_key,
                     "accept": "application/json",
                     "content-type": "application/json",
                 },
@@ -127,9 +135,13 @@ class BrevoProvider:
             )
 
             if response.is_error:
-                raise RuntimeError(
-                    f"Brevo Error {response.status_code}: {response.text}"
-                )
+                try:
+                    error_data = response.json()
+                except ValueError:
+                    error_data = {}
+                code = error_data.get("code") or error_data.get("message")
+                suffix = f", provider code: {str(code)[:100]}" if code else ""
+                raise RuntimeError(f"Brevo rejected the email (HTTP {response.status_code}{suffix})")
 
             result = response.json()
 

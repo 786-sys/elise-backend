@@ -1,13 +1,16 @@
-import { getCurrentSession, supabase } from './supabase.js';
+import { supabase } from './supabase.js';
 const API_ROOT = import.meta.env.VITE_API_ROOT || '';
 
 async function request(path, options = {}) {
-  const session = supabase ? getCurrentSession() : null;
+  const { data: { session } = {} } = supabase ? await supabase.auth.getSession() : {};
   const response = await fetch(`${API_ROOT}${path}`, {
     ...options,
     headers: {
       ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
       ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
+      ...(localStorage.getItem('elise-active-organization-id')
+        ? { 'X-Organization-ID': localStorage.getItem('elise-active-organization-id') }
+        : {}),
       ...(options.headers || {}),
     },
   });
@@ -31,11 +34,11 @@ export const api = {
   post: (path, body) => request(path, { method: 'POST', body: JSON.stringify(body) }),
   patch: (path, body) => request(path, { method: 'PATCH', body: JSON.stringify(body) }),
   upload: (path, formData) => request(path, { method: 'POST', body: formData }),
-  me: () => request('/api/v1/auth/me'),
+  organizations: () => request('/api/v1/organizations'),
   dashboard: () => request('/api/v1/crm/dashboard'),
   leads: (params = '') => request(`/api/v1/crm/leads${params}`),
   properties: () => request('/api/v1/crm/properties'),
-  publicProperties: (organizationSlug) => request(`/api/v1/public/properties?organization_slug=${encodeURIComponent(organizationSlug || import.meta.env.VITE_ORGANIZATION_SLUG || 'elise-demo')}`),
+  publicProperties: () => request(`/api/v1/public/properties?organization_slug=${encodeURIComponent(import.meta.env.VITE_ORGANIZATION_SLUG || 'elise-demo')}`),
   appointments: () => request('/api/v1/crm/appointments'),
   tasks: () => request('/api/v1/crm/tasks'),
   conversations: () => request('/api/v1/crm/conversations?limit=100'),

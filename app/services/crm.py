@@ -358,40 +358,6 @@ class CRMService:
                 item['available_units']=sum(x['availability']=='available' for x in item['units']); out.append(item)
             return out
 
-    def create_property(self, data):
-        property_id = str(uuid.uuid4())
-        now = utc_now()
-        with self.connect() as c:
-            c.execute(
-                'INSERT INTO crm_properties(id,name,locality,address,property_type,total_units,description,created_at) VALUES(?,?,?,?,?,0,?,?)',
-                (property_id, data['name'].strip(), data['locality'].strip(), data['address'].strip(),
-                 data.get('property_type', 'Residential'), (data.get('description') or '').strip() or None, now)
-            )
-        return next((item for item in self.list_properties() if item['id'] == property_id), None)
-
-    def create_unit(self, property_id, data):
-        unit_id = str(uuid.uuid4())
-        with self.connect() as c:
-            # RLS ensures this lookup can only see a property in the caller's organization.
-            property_row = c.execute('SELECT id FROM crm_properties WHERE id=?', (property_id,)).fetchone()
-            if not property_row:
-                return None
-            duplicate = c.execute(
-                'SELECT id FROM crm_units WHERE property_id=? AND unit_code=?',
-                (property_id, data['unit_code'].strip())
-            ).fetchone()
-            if duplicate:
-                raise ValueError('A unit with this unit code already exists for the property')
-            c.execute(
-                'INSERT INTO crm_units(id,property_id,unit_code,bedrooms,bathrooms,area_sqft,monthly_rent,availability,floor_number) VALUES(?,?,?,?,?,?,?,?,?)',
-                (unit_id, property_id, data['unit_code'].strip(), data['bedrooms'], data['bathrooms'],
-                 data['area_sqft'], data['monthly_rent'], data.get('availability', 'available'), data.get('floor_number'))
-            )
-            total = c.execute('SELECT COUNT(*) AS count FROM crm_units WHERE property_id=?', (property_id,)).fetchone()['count']
-            c.execute('UPDATE crm_properties SET total_units=? WHERE id=?', (total, property_id))
-            row = c.execute('SELECT * FROM crm_units WHERE id=?', (unit_id,)).fetchone()
-            return dict(row) if row else None
-
     def list_appointments(self, status=None):
         sql='''SELECT a.*,l.full_name,l.phone,l.email,p.name property_name,p.locality,u.unit_code FROM crm_appointments a JOIN crm_leads l ON l.customer_id=a.customer_id LEFT JOIN crm_properties p ON p.id=a.property_id LEFT JOIN crm_units u ON u.id=a.unit_id'''; params=()
         if status: sql+=' WHERE a.status=?'; params=(status,)
@@ -404,7 +370,7 @@ class CRMService:
         sql+=' ORDER BY t.due_at'
         with self.connect() as c: return [dict(r) for r in c.execute(sql,params).fetchall()]
 
-    def record_interaction(self, customer_id, channel, direction, body, subject=None, sender=None):
+    def record_interaction(self, customer_id, channel, direction, body, subject=None):
         now=utc_now(); summary=body.strip().replace('\n',' ')[:240]
         with self.connect() as c:
             lead=c.execute('SELECT customer_id FROM crm_leads WHERE customer_id=?',(customer_id,)).fetchone()
@@ -412,16 +378,7 @@ class CRMService:
                 customer=c.execute('SELECT display_name FROM customers WHERE id=?',(customer_id,)).fetchone()
                 if not customer: return
                 cp={r['contact_type']:r['value_normalized'] for r in c.execute('SELECT contact_type,value_normalized FROM contact_points WHERE customer_id=?',(customer_id,)).fetchall()}
-                contact_email = sender if channel == 'email' else cp.get('email')
-                contact_phone = sender if channel in ('sms', 'voice') else cp.get('phone')
-                c.execute("INSERT INTO crm_leads(customer_id,full_name,email,phone,source,stage,priority,lead_score,assigned_to,created_at,updated_at,last_contacted_at) VALUES(?,?,?,?,?,'new','medium',35,'Unassigned',?,?,?)",(customer_id,customer['display_name'] or 'New inbound lead',contact_email,contact_phone,f'AI {channel.upper()} enquiry',now,now,now))
-            elif direction == "inbound":
-                # Store submitted contact details on the CRM lead, not in the
-                # verified contact index; OTP verification can link them later.
-                if channel == 'email':
-                    c.execute("UPDATE crm_leads SET email=COALESCE(email, ?) WHERE customer_id=?", (sender, customer_id))
-                elif channel in ('sms', 'voice'):
-                    c.execute("UPDATE crm_leads SET phone=COALESCE(phone, ?) WHERE customer_id=?", (sender, customer_id))
+                c.execute("INSERT INTO crm_leads(customer_id,full_name,email,phone,source,stage,priority,lead_score,assigned_to,created_at,updated_at,last_contacted_at) VALUES(?,?,?,?,?,'new','medium',35,'Unassigned',?,?,?)",(customer_id,customer['display_name'] or 'New inbound lead',cp.get('email'),cp.get('phone'),f'AI {channel.upper()} enquiry',now,now,now))
             c.execute('INSERT INTO crm_activities(id,customer_id,channel,activity_type,subject,summary,created_at) VALUES(?,?,?,?,?,?,?)',(str(uuid.uuid4()),customer_id,channel,direction,subject or f'{direction.title()} {channel.upper()} interaction',summary,now))
             c.execute('UPDATE crm_leads SET last_contacted_at=?,updated_at=? WHERE customer_id=?',(now,now,customer_id))
 

@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+import logging
+
 from app.config import get_settings
 from app.schemas import InboundMessage
 from app.services.store import ConversationStore
@@ -8,10 +12,15 @@ from app.integrations.providers import (
     BrevoProvider,
     RedisSessionCache,
     GenericPropertyCRMAdapter,
+    ProviderConfigurationError,
 )
 
+logger = logging.getLogger("elise.channels")
+
+
 class ChannelHandlers:
-    """Channel-specific ingress/egress adapters around one shared Elise graph."""
+    """Channel-specific ingress/egress adapters around the shared Elise graph."""
+
     def __init__(self, store: ConversationStore, workflow: EliseWorkflow, crm: CRMService):
         self.store = store
         self.workflow = workflow
@@ -21,6 +30,28 @@ class ChannelHandlers:
         self.email = BrevoProvider()
         self.cache = RedisSessionCache()
         self.external_crm = GenericPropertyCRMAdapter()
+
+    async def _deliver(self, channel: str, recipient: str, subject: str | None, body: str, voice_output: dict | None = None) -> dict | str:
+        if not self.settings.auto_send_messages:
+            return "not_sent_local_demo"
+        try:
+            if channel == "sms":
+                sent = await self.twilio.send_sms(recipient, body)
+                return {"status": "sent", "provider": "twilio", "provider_id": sent.get("sid")}
+            if channel == "email":
+                sent = await self.email.send_email(recipient, f"Re: {subject or 'Property enquiry'}", body)
+                return {"status": "sent", "provider": "brevo", **sent}
+            voice_output = voice_output or {}
+            return {
+                "status": voice_output.get("status", "voice_response_ready"),
+                "audio_id": voice_output.get("audio_id"),
+            }
+        except (ProviderConfigurationError, ValueError):
+            logger.exception("Outbound %s delivery could not be configured or validated", channel)
+            return {"status": "failed", "reason": f"{channel.upper()} delivery is not configured correctly."}
+        except Exception:
+            logger.exception("Outbound %s provider request failed", channel)
+            return {"status": "failed", "reason": f"{channel.upper()} delivery failed. Check server logs and provider status."}
 
     async def handle(self, channel: str, payload: InboundMessage) -> dict:
         customer_id = self.store.resolve_customer(
@@ -32,7 +63,7 @@ class ChannelHandlers:
         conversation_id = self.store.get_or_create_conversation(customer_id, payload.conversation_id)
         await self.cache.set_last_conversation(customer_id, conversation_id)
 
-        inbound_id, inserted = self.store.add_message_once(
+        _inbound_id, inserted = self.store.add_message_once(
             conversation_id=conversation_id,
             channel=channel,
             direction="inbound",
@@ -43,8 +74,27 @@ class ChannelHandlers:
         if not inserted:
             previous = self.store.find_message_by_external_id(payload.external_message_id or "")
             previous_conversation = (previous or {}).get("conversation_id", conversation_id)
-            history = self.store.get_history(previous_conversation, limit=100)
-            previous_reply = next((item for item in reversed(history) if item["direction"] == "outbound"), None)
+            previous_reply = self.store.get_last_outbound_message(previous_conversation)
+            delivery: dict | str = "duplicate_ignored"
+            if previous_reply and previous_reply.get("delivery_status") in {"failed", "pending"}:
+                # Retry a previously persisted response instead of discarding a provider failure
+                # merely because the inbound webhook/event is being replayed.
+                delivery = await self._deliver(
+                    channel,
+                    payload.sender,
+                    payload.subject,
+                    previous_reply["body"],
+                )
+                if isinstance(delivery, dict):
+                    status = delivery.get("status", "failed")
+                    self.store.update_message_delivery(
+                        previous_reply["id"],
+                        status,
+                        provider_message_id=delivery.get("provider_id") or delivery.get("message_id"),
+                        error=delivery.get("reason"),
+                    )
+                else:
+                    self.store.update_message_delivery(previous_reply["id"], "disabled")
             return {
                 "customer_id": customer_id,
                 "conversation_id": previous_conversation,
@@ -53,9 +103,12 @@ class ChannelHandlers:
                 "response": previous_reply["body"] if previous_reply else "This message was already processed.",
                 "action": {"status": "duplicate_ignored"},
                 "knowledge_sources": [],
-                "delivery": "duplicate_ignored",
+                "delivery": delivery,
+                "voice_output": {},
+                "external_crm_sync": {"status": "not_repeated"},
             }
-        self.crm.record_interaction(customer_id, channel, "inbound", payload.text, payload.subject, sender=payload.sender)
+
+        self.crm.record_interaction(customer_id, channel, "inbound", payload.text, payload.subject)
         history = self.store.get_history(conversation_id)
         result = await self.workflow.ainvoke({
             "customer_id": customer_id,
@@ -63,9 +116,14 @@ class ChannelHandlers:
             "channel": channel,
             "message": payload.text,
             "history": history,
-            "selected_property_id": payload.property_id,
         })
-        self.store.add_message(conversation_id=conversation_id, channel=channel, direction="outbound", body=result["response"])
+        outbound_id = self.store.add_message(
+            conversation_id=conversation_id,
+            channel=channel,
+            direction="outbound",
+            body=result["response"],
+            delivery_status="pending",
+        )
         self.crm.record_interaction(customer_id, channel, "outbound", result["response"])
         if result.get("action_result", {}).get("status") == "confirmed":
             self.crm.sync_ai_appointment(result["action_result"], customer_id)
@@ -80,27 +138,28 @@ class ChannelHandlers:
                 "intent": result.get("intent", "general"),
                 "action": result.get("action_result", {}),
             })
-        except Exception as exc:
-            external_crm_sync = {"status": "failed", "reason": str(exc)}
+        except Exception:
+            logger.exception("Optional external CRM synchronization failed")
+            external_crm_sync = {"status": "failed", "reason": "External CRM synchronization failed. Check server logs."}
 
-        delivery = "not_sent_local_demo"
-        if self.settings.auto_send_messages:
-            try:
-                if channel == "sms":
-                    sent = await self.twilio.send_sms(payload.sender, result["response"])
-                    delivery = {"status": "sent", "provider": "twilio", "provider_id": sent.get("sid")}
-                elif channel == "email":
-                    sent = await self.email.send_email(payload.sender, f"Re: {payload.subject or 'Property enquiry'}", result["response"])
-                    delivery = {
-                        "status": "sent",
-                        "provider": "brevo",
-                        **sent,
-                    }
-                else:
-                    voice = result.get("voice_output", {})
-                    delivery = {"status": voice.get("status", "voice_response_ready"), "audio_id": voice.get("audio_id")}
-            except Exception as exc:
-                delivery = {"status": "failed", "reason": str(exc)}
+        delivery = await self._deliver(
+            channel,
+            payload.sender,
+            payload.subject,
+            result["response"],
+            result.get("voice_output", {}),
+        )
+        if isinstance(delivery, dict):
+            status = delivery.get("status", "failed")
+            self.store.update_message_delivery(
+                outbound_id,
+                status,
+                provider_message_id=delivery.get("provider_id") or delivery.get("message_id"),
+                error=delivery.get("reason"),
+            )
+        else:
+            delivery_status = "disabled" if delivery == "not_sent_local_demo" else "ready"
+            self.store.update_message_delivery(outbound_id, delivery_status)
 
         return {
             "customer_id": customer_id,

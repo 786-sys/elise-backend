@@ -5,15 +5,13 @@ import base64
 import json
 import logging
 import re
+from contextlib import nullcontext
+from typing import Callable
 from email.header import decode_header, make_header
 from email.utils import parseaddr
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
-
-from google.auth.transport.requests import Request
-from google.oauth2.credentials import Credentials
-from googleapiclient.discovery import build
 
 from app.schemas import InboundMessage
 
@@ -31,7 +29,6 @@ if not logger.handlers:
 
 logger.propagate = False
 
-GMAIL_SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
 
 
 class HTMLToText(HTMLParser):
@@ -130,9 +127,11 @@ def extract_email_body(payload: dict[str, Any]) -> str:
 class GmailInboxPoller:
     """Poll Gmail and pass new messages to ELISE's shared email workflow."""
 
-    def __init__(self, settings: Any, handlers: Any) -> None:
+    def __init__(self, settings: Any, handlers: Any, tenant_scope_factory: Callable[[str], Any] | None = None) -> None:
         self.settings = settings
         self.handlers = handlers
+        self.tenant_scope_factory = tenant_scope_factory
+        self.account_email: str | None = None
 
         project_root = Path(__file__).resolve().parents[2]
         self.state_file = project_root / "data" / "gmail_processed_ids.json"
@@ -173,24 +172,37 @@ class GmailInboxPoller:
         temporary_file.replace(self.state_file)
 
     def _build_service(self):
+        # Keep Google libraries optional at API startup when Gmail is not configured.
+        from google.auth.transport.requests import Request
+        from google.oauth2.credentials import Credentials
+        from googleapiclient.discovery import build
+
         credentials = Credentials(
             token=None,
             refresh_token=self.settings.gmail_refresh_token,
             token_uri="https://oauth2.googleapis.com/token",
             client_id=self.settings.gmail_client_id,
             client_secret=self.settings.gmail_client_secret,
-            scopes=GMAIL_SCOPES,
+            scopes=self.settings.gmail_scopes,
         )
 
         # Refresh credentials before making the first Gmail API request.
         credentials.refresh(Request())
 
-        return build(
+        service = build(
             "gmail",
             "v1",
             credentials=credentials,
             cache_discovery=False,
         )
+        profile = service.users().getProfile(userId="me").execute()
+        self.account_email = (profile.get("emailAddress") or "").strip().lower()
+        configured_email = (self.settings.gmail_account_email or "").strip().lower()
+        if configured_email and self.account_email != configured_email:
+            raise RuntimeError("The authenticated Gmail mailbox does not match GMAIL_ACCOUNT_EMAIL")
+        if not self.account_email:
+            raise RuntimeError("Gmail did not return the authenticated mailbox address")
+        return service
 
     def _list_messages(self) -> list[dict[str, str]]:
         response = (
@@ -235,7 +247,7 @@ class GmailInboxPoller:
             self._save_processed_id(gmail_id)
             return
 
-        account_email = (self.settings.gmail_account_email or "").strip().lower()
+        account_email = (self.account_email or self.settings.gmail_account_email or "").strip().lower()
         if sender_email == account_email:
             self._save_processed_id(gmail_id)
             return
@@ -256,17 +268,39 @@ class GmailInboxPoller:
             external_message_id=f"gmail:{gmail_id}",
         )
 
-        result = await self.handlers.handle("email", inbound_message)
+        tenant_scope = self.tenant_scope_factory(self.account_email) if self.tenant_scope_factory else nullcontext()
+        with tenant_scope:
+            result = await self.handlers.handle("email", inbound_message)
 
-        # Record the Gmail ID only after ELISE has handled the message.
+        delivery = result.get("delivery")
+        if isinstance(delivery, dict) and delivery.get("status") == "failed":
+            # Keep the message eligible for the next poll. The handler persists delivery
+            # state and will retry the saved AI response when this Gmail event is replayed.
+            raise RuntimeError("ELISE could not deliver the email reply; Gmail event will be retried")
+
+        # Persist idempotency state after the workflow has handled the message.
         self._save_processed_id(gmail_id)
+
+        if self.settings.gmail_mark_processed_read:
+            try:
+                await asyncio.to_thread(
+                    lambda: self.service.users().messages().modify(
+                        userId="me",
+                        id=gmail_id,
+                        body={"removeLabelIds": ["UNREAD"]},
+                    ).execute()
+                )
+            except Exception:
+                # Delivery has already completed; marking read is ancillary and must not
+                # cause the customer reply to be sent twice on the next polling cycle.
+                logger.exception("Could not mark successfully handled Gmail message as read")
 
         logger.info(
             "Processed Gmail message from %s | customer=%s | conversation=%s | delivery=%s",
             sender_email,
             result.get("customer_id"),
             result.get("conversation_id"),
-            result.get("delivery"),
+            delivery,
         )
 
     async def poll_once(self) -> None:

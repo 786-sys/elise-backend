@@ -3,13 +3,16 @@ import { ArrowRight, ArrowUpRight, AudioLines, Building2, CheckCircle2, ChevronD
 import Brand from '../components/Brand.jsx';
 import { api, getIdentity, saveIdentity, voiceAudioUrl } from '../lib/api.js';
 
+const fallbackProperties = [
+  { id: 'sample-1', name: 'Harborline Heights', locality: 'Powai', bedrooms: 2, area: 845, monthly_rent: 48500, availability: 'available', description: 'Bright, thoughtfully planned homes close to the lake.' },
+  { id: 'sample-2', name: 'Palm Grove Residences', locality: 'Chembur', bedrooms: 2, area: 790, monthly_rent: 39000, availability: 'available', description: 'A calm residential community with open green spaces.' },
+  { id: 'sample-3', name: 'Skyline One', locality: 'Andheri East', bedrooms: 2, area: 815, monthly_rent: 42000, availability: 'available', description: 'Contemporary homes with convenient business-district access.' },
+];
+
 const currency = (value) => value == null ? 'Ask for price' : `₹${Number(value).toLocaleString('en-IN')}/mo`;
 
 export default function CustomerPortal() {
-  const [properties, setProperties] = useState([]);
-  const [selectedProperty, setSelectedProperty] = useState(null);
-  const organizationSlug = new URLSearchParams(window.location.search).get('org')
-    || import.meta.env.VITE_ORGANIZATION_SLUG || 'org-da00fa1d0bd846adb9ef';
+  const [properties, setProperties] = useState(fallbackProperties);
   const [mode, setMode] = useState('sms');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [form, setForm] = useState({ name: '', phone: '', email: '', subject: 'Property enquiry', message: '' });
@@ -25,21 +28,20 @@ export default function CustomerPortal() {
   const conversationRef = useRef(null);
 
   useEffect(() => {
-    api.publicProperties(organizationSlug).then((data) => {
-      setProperties(Array.isArray(data.items) ? data.items : []);
-    }).catch(() => setProperties([]));
+    api.publicProperties().then((data) => {
+      if (Array.isArray(data.items) && data.items.length) setProperties(data.items);
+    }).catch(() => {});
     const identity = getIdentity();
     setForm((old) => ({ ...old, name: identity.name || '', phone: identity.phone || '', email: identity.email || '' }));
     return () => {
       if (audioUrl) URL.revokeObjectURL(audioUrl);
       if (mediaRecorder.current?.state === 'recording') mediaRecorder.current.stop();
     };
-  }, [organizationSlug]);
+  }, []);
 
   const update = (key, value) => setForm((old) => ({ ...old, [key]: value }));
 
-  const openConversation = (nextMode, property = null) => {
-    setSelectedProperty(property);
+  const openConversation = (nextMode) => {
     setMode(nextMode);
     setNotice(null);
     setDialogOpen(true);
@@ -56,16 +58,17 @@ export default function CustomerPortal() {
       display_name: form.name.trim() || undefined,
       subject: subject || undefined,
       text,
-      organization_slug: organizationSlug,
-      public_session_token: identity.public_session_token || undefined,
-      property_id: selectedProperty?.id || undefined,
+      organization_slug: import.meta.env.VITE_ORGANIZATION_SLUG || 'elise-demo',
     };
+    if (identity.customer_id) payload.customer_id = identity.customer_id;
+    if (identity.conversation_id) payload.conversation_id = identity.conversation_id;
     return payload;
   };
 
   const rememberResponse = (result, channel, sender) => {
     saveIdentity({
-      public_session_token: result.public_session_token || getIdentity().public_session_token,
+      customer_id: result.customer_id,
+      conversation_id: result.conversation_id,
       name: form.name.trim(),
       [channel === 'email' ? 'email' : 'phone']: sender,
     });
@@ -203,7 +206,7 @@ export default function CustomerPortal() {
           </div>
         </section>
 
-        <section className="properties-section" id="properties"><div className="wrap-wide section-pad"><div className="section-heading split-heading"><div><div className="eyebrow eyebrow-muted">A PLACE TO BEGIN</div><h2>Homes worth<br/><em>coming home to.</em></h2></div><p>Explore a sample of properties from the connected organization. Ask Elise about details and availability before making a decision.</p></div><div className="property-grid">{properties.slice(0, 3).map((property, index) => <article className="property-card" key={property.id || index}><div className="property-image"><img src={propertyImage(index)} alt={property.name} loading="lazy"/><span className="property-tag">{property.availability || 'Enquire'}</span><button className="property-save" aria-label="Ask about property" onClick={() => openConversation('sms', property)}><Star size={16}/></button></div><div className="property-body"><div className="property-location"><MapPin size={14}/>{property.locality}</div><h3>{property.name}</h3><div className="property-facts"><span>{property.bedrooms || property.units?.[0]?.bedrooms || '—'} beds</span><span>{property.area_sqft || property.units?.[0]?.area_sqft || 'Ask'} sq.ft.</span></div><div className="property-bottom"><strong>{currency(property.monthly_rent || property.units?.find((u) => u.availability === 'available')?.monthly_rent)}</strong><button className="icon-arrow" onClick={() => openConversation('sms', property)} aria-label={`Ask about ${property.name}`}><ArrowUpRight size={17}/></button></div></div></article>)}</div>{properties.length ? <p className="inventory-note"><ShieldCheck size={14}/> Listings come from this organization’s connected CRM inventory.</p> : <p className="inventory-note"><ShieldCheck size={14}/> No verified properties are published by this organization yet. Please contact the property team for assistance.</p>}</div></section>
+        <section className="properties-section" id="properties"><div className="wrap-wide section-pad"><div className="section-heading split-heading"><div><div className="eyebrow eyebrow-muted">A PLACE TO BEGIN</div><h2>Homes worth<br/><em>coming home to.</em></h2></div><p>Explore a sample of properties from the connected organization. Ask Elise about details and availability before making a decision.</p></div><div className="property-grid">{properties.slice(0, 3).map((property, index) => <article className="property-card" key={property.id || index}><div className="property-image"><img src={propertyImage(index)} alt={property.name} loading="lazy"/><span className="property-tag">{property.availability || 'Enquire'}</span><button className="property-save" aria-label="Save property" onClick={() => openConversation('sms')}><Star size={16}/></button></div><div className="property-body"><div className="property-location"><MapPin size={14}/>{property.locality}</div><h3>{property.name}</h3><div className="property-facts"><span>{property.bedrooms || property.units?.[0]?.bedrooms || '—'} beds</span><span>{property.area_sqft || property.units?.[0]?.area_sqft || 'Ask'} sq.ft.</span></div><div className="property-bottom"><strong>{currency(property.monthly_rent || property.units?.find((u) => u.availability === 'available')?.monthly_rent)}</strong><button className="icon-arrow" onClick={() => openConversation('sms')} aria-label={`Ask about ${property.name}`}><ArrowUpRight size={17}/></button></div></div></article>)}</div><p className="inventory-note"><ShieldCheck size={14}/> Listings are illustrative until current availability is confirmed by the organization.</p></div></section>
 
         <section className="how-section wrap-wide section-pad" id="how-it-works"><div className="how-intro"><div className="eyebrow eyebrow-muted">A MORE HUMAN WAY TO AUTOMATE</div><h2>Less chasing.<br/><em>More moving forward.</em></h2><p>Elise helps you move from a first question to the next useful step — without repeating yourself every time you change channels.</p><button className="button button-outline" onClick={() => openConversation('voice')}>Meet your assistant <ArrowRight size={16}/></button></div><div className="steps-list"><div className="step-row"><span>01</span><div><h3>Tell us what matters</h3><p>Share your budget, preferred area, bedrooms and timeline in your own words.</p></div><MessageCircle size={20}/></div><div className="step-row"><span>02</span><div><h3>Get a grounded response</h3><p>Elise uses the organization's connected knowledge and property information.</p></div><Sparkles size={20}/></div><div className="step-row"><span>03</span><div><h3>Take the next step</h3><p>Ask for more details or request a viewing. The organization can follow up through its CRM.</p></div><Video size={20}/></div></div></section>
       </main>

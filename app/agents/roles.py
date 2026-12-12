@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-from difflib import SequenceMatcher
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -14,28 +13,6 @@ from app.services.store import ConversationStore
 from app.services.crm import CRMService
 import logging
 logger = logging.getLogger(__name__)
-
-
-def _normalize_inventory_text(value: str) -> str:
-    return " ".join(re.findall(r"[a-z0-9]+", str(value or "").casefold()))
-
-
-def _inventory_name_match_score(name: str, message: str) -> float:
-    """Compare a CRM name against message word windows to tolerate small typos."""
-    target = _normalize_inventory_text(name)
-    words = _normalize_inventory_text(message).split()
-    if not target or not words:
-        return 0.0
-    target_words = target.split()
-    if target in " ".join(words):
-        return 1.0
-    width = len(target_words)
-    best = 0.0
-    for start in range(max(1, len(words) - width + 1)):
-        for size in range(max(1, width - 1), min(len(words) - start, width + 1) + 1):
-            candidate = " ".join(words[start:start + size])
-            best = max(best, SequenceMatcher(None, target, candidate).ratio())
-    return best
 class OrchestratorRouterAgent:
     """Normalizes inbound channel events and chooses the next graph route."""
     async def run(self, state: dict[str, Any]) -> dict[str, Any]:
@@ -59,23 +36,11 @@ class IntentParserRAGAgent:
     async def run(self, state: dict[str, Any]) -> dict[str, Any]:
         text = state["message"]
         lower = text.lower()
-        booking_change = any(term in lower for term in ("cancel", "reschedule", "change my visit", "change appointment"))
-        booking_negated = bool(re.search(
-            r"\b(?:do not want to|don't want to|dont want to|do not need to|don't need to|dont need to|"
-            r"do not|don't|dont|not looking to|not interested in|no need to)\s+(?:book|schedule|arrange|make)\b"
-            r"|\bno\s+(?:booking|appointment)\b"
-            r"|\bnot\s+(?:booking|scheduling)\b",
-            lower,
-        ))
-        has_booking_intent = any(term in lower for term in ("book", "schedule", "visit", "tour", "appointment", "showing"))
-        selected_property_id = state.get("selected_property_id")
-        has_property_intent = bool(selected_property_id) or any(term in lower for term in ("rent", "price", "cost", "available", "availability", "bedroom", "bhk", "apartment", "unit", "property", "deposit", "locality"))
-
-        if booking_change:
+        if any(term in lower for term in ("cancel", "reschedule", "change my visit", "change appointment")):
             intent = "appointment_change"
-        elif has_booking_intent and not booking_negated:
+        elif any(term in lower for term in ("book", "schedule", "visit", "tour", "appointment", "showing")):
             intent = "schedule_visit"
-        elif has_property_intent or (has_booking_intent and booking_negated):
+        elif any(term in lower for term in ("rent", "price", "cost", "available", "availability", "bedroom", "bhk", "apartment", "unit", "property", "deposit", "locality")):
             intent = "property_question"
         else:
             intent = "general"
@@ -123,75 +88,11 @@ class IntentParserRAGAgent:
                     "Customer preference extraction or persistence failed"
                 )
         resource_key = "leasing_team:general"
-        inventory_context = []
-        properties = []
-        if self.crm_service and intent in {"property_question", "schedule_visit"}:
-            try:
-                properties = self.crm_service.list_properties()
-            except Exception:
-                logger.exception("Could not retrieve tenant property inventory")
-
-        # Resolve named properties/localities against this tenant's inventory. Minor
-        # spelling differences (for example, Pallava vs Pallavi) are tolerated, but
-        # a named place that cannot be matched must never fall back to unrelated stock.
-        if properties and intent == "property_question":
-            if selected_property_id:
-                matched = [prop for prop in properties if str(prop.get("id")) == str(selected_property_id)]
-            else:
-                scored = []
-                for prop in properties:
-                    name_score = _inventory_name_match_score(prop.get("name", ""), text)
-                    locality_score = _inventory_name_match_score(prop.get("locality", ""), text)
-                    score = max(name_score, locality_score)
-                    if score >= 0.78:
-                        scored.append((score, prop))
-                matched = [prop for _, prop in sorted(scored, key=lambda item: item[0], reverse=True)]
-
-                if not matched:
-                    preferred_locality = customer_preferences.get("preferred_locality") or ""
-                    if preferred_locality:
-                        matched = [
-                            prop for prop in properties
-                            if _normalize_inventory_text(prop.get("locality")) == _normalize_inventory_text(preferred_locality)
-                        ]
-
-                # If the customer explicitly names a place after a location preposition,
-                # do not show unrelated properties when that place is not in inventory.
-                requested_place = re.search(
-                    r"\\b(?:in|at|near|around|for)\\s+([a-z][a-z0-9]*(?:[\\s-]+[a-z0-9]+){0,4})",
-                    lower,
-                )
-                if not matched and not requested_place:
-                    matched = [prop for prop in properties if prop.get("available_units", 0) > 0]
-
-            for prop in matched[:5]:
-                units = []
-                for unit in prop.get("units", []):
-                    units.append({
-                        "unit_code": unit.get("unit_code"),
-                        "bedrooms": unit.get("bedrooms"),
-                        "bathrooms": unit.get("bathrooms"),
-                        "area_sqft": unit.get("area_sqft"),
-                        "monthly_rent_inr": unit.get("monthly_rent"),
-                        "availability": unit.get("availability"),
-                        "floor_number": unit.get("floor_number"),
-                    })
-                inventory_context.append({
-                    "property_id": prop.get("id"),
-                    "property_name": prop.get("name"),
-                    "locality": prop.get("locality"),
-                    "description": prop.get("description"),
-                    "units": units,
-                })
-
         # Resolve a named property or unit against the CRM inventory when possible.
         if self.crm_service and intent == "schedule_visit":
             try:
-                for property_item in properties or self.crm_service.list_properties():
+                for property_item in self.crm_service.list_properties():
                     names = [str(property_item.get("name", "")).lower(), str(property_item.get("locality", "")).lower()]
-                    if selected_property_id and str(property_item.get("id")) == str(selected_property_id):
-                        resource_key = f"property:{property_item['id']}"
-                        break
                     if any(name and name in lower for name in names):
                         resource_key = f"property:{property_item['id']}"
                         for unit in property_item.get("units", []):
@@ -201,14 +102,13 @@ class IntentParserRAGAgent:
                         break
             except Exception:
                 # Do not stop a conversation when the CRM inventory is temporarily unavailable.
-                logger.exception("Could not resolve booking resource from CRM inventory")
+                pass
         return {
             "intent": intent,
             "booking_datetime": booking_datetime,
             "knowledge": knowledge,
             "resource_key": resource_key,
             "customer_preferences": customer_preferences,
-            "inventory_context": inventory_context,
         }
     
     def extract_customer_preferences(self, text):

@@ -2,14 +2,14 @@
 
 Elise AI is a local-first implementation of the supplied 7-page Replicant Platform blueprint. It keeps the original property-management CRM dashboard and fictional demo records, then extends the starter with a shared conversation store, a four-role agent workflow, document retrieval, and credential-gated communication/provider adapters.
 
-> **Deployment status (2026-12-04):** ELISE is deployed as a validated demo/staging environment: React portal on Vercel, FastAPI on Render, and PostgreSQL/Auth on Supabase. The latest backend/frontend commit passed CI (23 backend tests and the Vite production build). Live checks verified the public inventory, tenant-scoped inbound enquiry workflow, CRM-backed property answers, and restricted CORS. This is not yet a customer-production rollout: real signup/email delivery, multiple dealer onboarding, provider accounts, durable voice storage, abuse controls and operational monitoring still need owner-side setup. The hosted inventory is fictional demo data. See [Known limitations](#known-limitations) and [VERIFICATION_STATUS.md](VERIFICATION_STATUS.md).
+> **Implementation status:** this is an integrated development MVP with Supabase Auth and organization-scoped authorization code. A production deployment still requires real-user end-to-end testing, provider credentials, monitoring and operational security review. The local CRM and SQLite path work without external credentials. Supabase, Groq, Twilio, Deepgram, Edge TTS, Brevo, Gmail polling, Redis and generic external CRM/calendar adapters activate only when configured. See [Known limitations](#known-limitations) before using it with real customers.
 
 ## 1. What's in this build
 
 ### Existing CRM preserved
 
 - Dashboard at `/crm` and the original REST endpoints for leads, properties, units, appointments and tasks.
-- 10 fictional leads, 4 fictional properties, 9 units, 3 sample tours and 5 follow-up tasks are seeded in development mode.
+- Optional local demo seeding (`SEED_DEMO_DATA=true`) creates 10 fictional leads, 4 fictional properties, 9 units, 3 sample tours and 5 follow-up tasks. It is off by default and never runs against PostgreSQL.
 - Inbound and outbound AI interactions are written into the CRM activity history.
 - New inbound contacts are added to the local CRM; AI-confirmed visits are reflected in its appointment list.
 - Demo data uses `example.com` email addresses and sample phone numbers. It is not live customer data.
@@ -46,7 +46,7 @@ A response-generation step uses the configured LLM or a deterministic offline fa
 ### Provider adapters
 
 - **Groq:** OpenAI-compatible chat integration through LangChain's `ChatOpenAI`; a `gsk_` key automatically selects `https://api.groq.com/openai/v1`. Default model: `openai/gpt-oss-20b`.
-- **Twilio:** outbound SMS adapter and inbound SMS webhook endpoint with `X-Twilio-Signature` validation when an auth token is set.
+- **Twilio:** outbound SMS adapter sends the generated reply body; inbound webhook requests require `X-Twilio-Signature` validation.
 - **Deepgram:** audio-file transcription endpoint using the configured Nova model (`nova-2` by default).
 - **Edge TTS:** optional text-to-speech output for voice transcript requests.
 - **Brevo:** optional outbound email adapter.
@@ -54,7 +54,7 @@ A response-generation step uses the configured LLM or a deterministic offline fa
 - **Redis:** optional short-lived last-conversation cache; PostgreSQL remains the source of truth.
 - **External property CRM and calendar:** generic authenticated REST adapters are provided as integration boundaries. They are not provider-certified Yardi, RealPage, Entrata, Google Calendar or Microsoft Graph implementations; field mapping, OAuth and webhooks must be implemented for the selected customer's provider.
 
-Outbound message sending is **OFF by default**. Do not enable it until sender identities, consent, test recipients, provider billing and webhook security have been validated.
+Outbound message sending is **OFF by default** (`AUTO_SEND_MESSAGES=false`). The current repair package persists delivery status and can retry a failed saved reply when the provider replays/poller reprocesses the original event; it is not a separate always-on background delivery queue. Do not enable sending until sender identities, consent, test recipients, provider billing and webhook security have been validated.
 
 ## 2. Technology stack
 
@@ -84,7 +84,7 @@ python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-Create `.env` from the template **only when one does not already exist**:
+Create `.env` from the template **only when one does not already exist**. For a local CRM demo with sample records, set `SEED_DEMO_DATA=true`; the default is `false`:
 
 ```bat
 if not exist .env copy .env.example .env
@@ -174,18 +174,22 @@ VITE_SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
 VITE_SUPABASE_PUBLISHABLE_KEY=your_publishable_key
 ```
 
-5. Apply `migrations/versions/0004_supabase_auth_multi_tenant.sql` in the Supabase SQL Editor after the base CRM schema. It is designed to be re-runnable and preserves the seeded legacy workspace. It provisions the first signup as owner of the unclaimed demo workspace; later signups receive separate organizations. It also keeps role-specific RLS rules: viewers are read-only, agents cannot administer/delete, property/unit changes require manager-or-higher, and knowledge uploads require owner/admin. Do not replace these policies with a generic authenticated `FOR ALL` policy.
-6. Run the frontend from `frontend` using `npm install` then `npm run build`; start the backend from the project root with the command in section 5.
+5. Apply `migrations/versions/0004_supabase_auth_multi_tenant.sql` after the base schema, then apply `migrations/versions/0005_tenant_delivery_and_channel_routing.sql`. Back up the project first and inspect the migration output. Migration 0005 scopes selected uniqueness constraints to organizations, removes the implicit demo-tenant default for new rows, adds delivery tracking, and creates provider destination mappings.
+6. Configure `CORS_ORIGINS`, `PUBLIC_BASE_URL`, and the frontend `VITE_API_ROOT`. Insert each Twilio/Brevo/Gmail receiving destination into `organization_channel_endpoints` as described in [AUTH_SETUP.md](AUTH_SETUP.md).
+7. Run the frontend from `frontend` using `npm install` then `npm run build`; start the backend from the project root with the command in section 5.
 
 Roles are stored in `organization_members`, never trusted from editable user metadata. `organization_id` is the dealer tenant, `auth.users.id` is the staff identity, and customer IDs remain separate. The backend binds the verified user and organization to transaction-local PostgreSQL settings so RLS evaluates both identity and tenant. Public customer enquiry forms do not require a buyer login.
 
-The live Supabase project used during this update already had tenant tables and role-specific RLS policies. The signup-provisioning trigger was applied as an additive migration and verified with a rolled-back test signup; no real user was created and existing customer records were not modified.
+The uploaded source package includes the migration files, but this repair task did not execute migrations against your live Supabase project or send live provider messages. Run and verify the migrations only after a Supabase backup.
 
 ## 8. Main environment variables
 
 | Variable | Purpose |
 |---|---|
-| `DATABASE_URL` | Optional PostgreSQL connection string; blank selects SQLite |
+| `APP_ENV` | Use `development` locally and `production` for deployment; production refuses SQLite and missing Supabase migrations |
+| `CORS_ORIGINS` | Comma-separated, explicit HTTPS frontend origins in production |
+| `SEED_DEMO_DATA` | Opt-in local SQLite demo seed; defaults to `false` |
+| `DATABASE_URL` | Optional PostgreSQL connection string locally; production requires Supabase PostgreSQL |
 | `DATABASE_PATH` | Local SQLite location / migration source |
 | `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL` | Groq or another OpenAI-compatible LLM |
 | `REDIS_URL` | Optional Redis cache connection |
@@ -196,7 +200,7 @@ The live Supabase project used during this update already had tenant tables and 
 | `EMAIL_PROVIDER`, `EMAIL_PROVIDER_API_KEY`, `EMAIL_FROM` | Brevo outbound email |
 | `GMAIL_ACCOUNT_EMAIL`, `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN` | Gmail inbound polling credentials |
 | `AUTO_SEND_MESSAGES` | External SMS/email delivery; `false` by default |
-| `INBOUND_WEBHOOK_TOKEN` | Optional bearer token for the generic inbound email endpoint |
+| `INBOUND_WEBHOOK_TOKEN` | Long random secret for generic email/Brevo inbound webhook protection (at least 32 characters for Brevo) |
 | `CRM_BASE_URL`, `CRM_API_KEY` | Generic property-CRM event endpoint |
 | `CALENDAR_PROVIDER`, `CALENDAR_API_URL`, `CALENDAR_API_KEY` | Generic calendar event endpoint |
 
@@ -288,8 +292,8 @@ npm run dev
 
 Open `http://127.0.0.1:5173` for the customer portal or `http://127.0.0.1:5173/dealer` for the dealer workspace. See `frontend/README.md` for the channel flow and setup details.
 
-The current UI is configured for the `elise-demo` workspace and does not include a full workspace switcher or invitation-management screen. The backend enforces Supabase JWT membership checks and organization-scoped PostgreSQL RLS, and the public enquiry path resolves an active organization server-side. A two-real-organization end-to-end test is still required before onboarding multiple live dealers.
+The dealer workspace selector now loads real memberships from the authenticated backend and sends the selected organization ID with API requests. Multi-tenant production still depends on applying migrations 0004 and 0005, configuring each inbound provider destination mapping, and verifying RLS against two or more real test organizations. The customer portal is public by design and needs edge/CDN rate limiting and bot protection before launch.
 
 
 ## Supabase Auth and multi-tenant access
-See [AUTH_SETUP.md](AUTH_SETUP.md) for the deployed Supabase signup/login flow, FastAPI JWT verification, organization membership, RLS and the one remaining Auth URL configuration check. The six project migrations listed in [VERIFICATION_STATUS.md](VERIFICATION_STATUS.md) are already applied to the connected Supabase project; do not blindly reapply them.
+See [AUTH_SETUP.md](AUTH_SETUP.md) for the new Supabase signup/login flow, FastAPI JWT verification, organization membership, RLS migration, and safe setup sequence. Apply migration `0004_supabase_auth_multi_tenant.sql` only after backing up your database.

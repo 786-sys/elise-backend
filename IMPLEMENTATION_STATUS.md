@@ -1,36 +1,23 @@
-# ELISE AI — implementation status
+# ELISE AI implementation and repair status
 
-## Implemented and deployed
+## Existing application retained
 
-- React/Vite customer portal and dealer login/workspace routes on Vercel.
-- FastAPI backend on Render, connected to Supabase PostgreSQL and Supabase Auth.
-- Supabase JWT verification, organization membership checks, role guards, first-user Owner provisioning, tenant-owned records and PostgreSQL RLS.
-- Tenant-scoped public enquiry handling: active organization resolved server-side from the public slug; browser-supplied customer/conversation IDs discarded; public ingress policies operate under the restricted database role without disabling RLS.
-- Shared customer/conversation history for inbound channel events.
-- LangGraph workflow with four named agent roles; typed state carries the resolved property/unit resource through the compiled graph.
-- CRM inventory passed as tenant-scoped structured evidence to the LLM. Property answers use stored unit prices/status; the prompt prohibits inventing amenities, views or availability guarantees.
-- Negative booking language such as “do not book” is handled as a property question rather than a scheduling request.
-- CORS allowlist constrained to the canonical ELISE frontend and this Vercel project's deployment aliases.
-- Supabase migrations for multi-tenant ownership, auth provisioning, public ingress RLS and tenant foreign-key indexes.
-- GitHub Actions CI for backend tests and frontend production build.
+- React customer portal and dealer UI.
+- FastAPI API, Supabase Auth integration, LangGraph workflow, CRM services and local SQLite demo mode.
+- Twilio, Brevo, Gmail, Deepgram and Edge TTS provider adapters.
 
-## Verified against connected services on 2026-12-04
+## Repairs included in this package
 
-- Render latest deploy and Vercel latest production deployment both use commit `e8e39d75bb9d6be5b5812fd35fe1c85112f4fef7`.
-- CI succeeded: 23 backend tests passed; Vite production build passed.
-- Live health, Supabase Postgres, public demo inventory, auth SPA routes and CORS policy returned expected results.
-- Synthetic enquiry and follow-up used the same customer/conversation; property rent came from the CRM; no booking or outbound message was sent.
-- Test customer cleaned up; no critical Supabase advisor findings.
+- Twilio sends the actual generated SMS body.
+- Gmail mailbox account is read from the authenticated profile when not manually configured; Gmail mark-as-read uses an explicitly opt-in modify scope.
+- Outbound messages persist delivery status and provider metadata; duplicate inbound events can retry a previously failed response.
+- Public/provider inbound paths require explicit tenant selection/routing and no longer silently route unmatched provider destinations to the demo tenant.
+- Organization membership selection supports the frontend workspace selector and `X-Organization-ID` request header.
+- Selected database uniqueness boundaries now include organization IDs in migration 0005.
+- Production startup checks enforce Supabase PostgreSQL, Supabase Auth settings, explicit HTTPS CORS origins, and required provider webhook settings where applicable.
+- Demo seeding and external delivery are opt-in; secrets and local runtime artifacts are excluded from the repair archive.
+- PostgreSQL qmark translation avoids replacing placeholder-like characters inside literals and comments.
 
-See [VERIFICATION_STATUS.md](VERIFICATION_STATUS.md) for deployment IDs, migration versions, test evidence and remaining setup.
+## Verification
 
-## Not activated or not yet verified
-
-- Real-user signup, email confirmation, sign-in, password reset and two-organization/role isolation test. Email sign-up is enabled and confirmation is required, but the Auth Site URL/redirect allowlist still needs dashboard verification.
-- Supabase Auth SMTP / verified sender domain.
-- Twilio SMS credentials, Deepgram transcription, Brevo outbound email, Gmail inbound OAuth and secured inbound email credentials.
-- Redis cache, vector embeddings/pgvector retrieval, durable audio object storage and the selected external calendar integration.
-- Explicit provider-account-to-tenant mapping for multi-dealer inbound provider webhooks.
-- Public enquiry rate limiting/CAPTCHA, production monitoring, audit review and load/security testing.
-
-Outbound delivery is deliberately disabled with `AUTO_SEND_MESSAGES=false`. The seeded inventory and customer records are fictional demo data.
+See `VERIFICATION_STATUS.md` for exact checks performed and items requiring the user's own provider/Supabase accounts.

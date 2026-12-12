@@ -1,45 +1,45 @@
 from __future__ import annotations
 
-import os
 import re
 import uuid
 import asyncio
 import logging
+import time
+from collections import defaultdict, deque
+from contextlib import contextmanager
 
 from app.integrations.gmail_receiver import GmailInboxPoller
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 import hmac
-import hashlib
-import secrets
 from html import unescape
 
-from fastapi import FastAPI, File, Header, HTTPException, Query, Request, UploadFile, Depends
-
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response
 
 from app.agents.workflow import EliseWorkflow
 from app.channels.handlers import ChannelHandlers
 from app.config import get_settings
-from app.auth import require_org_member, require_roles
-from app.crm_schemas import LeadCreate, LeadUpdate, PropertyCreate, TaskCreate, UnitCreate
-from app.integrations.providers import DeepgramSTT, GenericCalendarAdapter, ProviderConfigurationError, TwilioProvider
+from app.auth import require_authenticated_user, require_org_member, require_roles
+from app.crm_schemas import LeadCreate, LeadUpdate, TaskCreate
+from app.integrations.providers import DeepgramSTT, GenericCalendarAdapter, TwilioProvider
 from app.schemas import ContactLinkRequest, InboundMessage, InboundResponse
 from app.services.crm import CRMService
-from app.services.db import (
-    DatabaseEngine, database_org_context, database_public_ingress_context,
-    database_unverified_public_context,
-)
+from app.services.db import DatabaseEngine, database_auth_context, database_org_context
 from app.services.knowledge_base import LocalKnowledgeBase
 from app.services.store import ConversationStore
 
-DEFAULT_ORGANIZATION_ID = "00000000-0000-4000-8000-000000000001"
-
 settings = get_settings()
+logger = logging.getLogger("elise.api")
 database_engine = DatabaseEngine(database_url=settings.database_url, database_path=settings.database_file)
 store = ConversationStore(database_engine=database_engine)
-crm = CRMService(seed_demo_data=settings.app_env.lower() == "development", database_engine=database_engine)
+# Demo records are local-only and explicitly opt-in. Never seed a hosted Supabase DB.
+crm = CRMService(
+    seed_demo_data=(settings.app_env == "development" and settings.seed_demo_data and database_engine.dialect == "sqlite"),
+    database_engine=database_engine,
+)
 knowledge_base = LocalKnowledgeBase(Path("data/knowledge_base"), database_engine=database_engine, embedding_model=settings.embedding_model)
 workflow = EliseWorkflow(store, knowledge_base, crm)
 handlers = ChannelHandlers(store, workflow, crm)
@@ -47,9 +47,132 @@ twilio_provider = TwilioProvider()
 deepgram_provider = DeepgramSTT()
 calendar_adapter = GenericCalendarAdapter()
 
+# Lightweight per-process throttling for public customer-facing ingress. For a
+# multi-instance production deployment, also enforce limits at the edge/proxy.
+_rate_buckets: dict[str, deque[float]] = defaultdict(deque)
+
+
+def enforce_rate_limit(request: Request, bucket: str, limit: int, window_seconds: int = 60) -> None:
+    client_host = request.client.host if request.client else "unknown"
+    key = f"{bucket}:{client_host}"
+    now = time.monotonic()
+    entries = _rate_buckets[key]
+    while entries and now - entries[0] > window_seconds:
+        entries.popleft()
+    if len(entries) >= limit:
+        raise HTTPException(status_code=429, detail="Too many requests. Please try again shortly.")
+    entries.append(now)
+
+
+def resolve_channel_tenant(provider: str, channel: str, endpoint: str) -> dict:
+    """Resolve a provider destination to one active tenant; never use a demo fallback."""
+    if database_engine.dialect != "postgresql":
+        raise HTTPException(status_code=503, detail="Provider webhooks require the Supabase PostgreSQL database")
+    normalized = (endpoint or "").strip().lower()
+    if not normalized:
+        raise HTTPException(status_code=422, detail="The provider did not identify the receiving destination")
+    try:
+        with database_engine.connect() as conn:
+            row = conn.execute(
+                "SELECT o.id AS organization_id, o.owner_user_id, o.status "
+                "FROM public.organization_channel_endpoints e "
+                "JOIN public.organizations o ON o.id = e.organization_id "
+                "WHERE e.provider = ? AND e.channel = ? AND lower(btrim(e.endpoint)) = ? "
+                "AND e.active = TRUE AND o.status = 'active' LIMIT 1",
+                (provider, channel, normalized),
+            ).fetchone()
+    except Exception as exc:
+        logger.exception("Could not resolve provider tenant; check migration 0005")
+        raise HTTPException(status_code=503, detail="Provider routing is not ready. Apply migration 0005 and configure the receiving destination.") from exc
+    if not row or not row.get("owner_user_id"):
+        raise HTTPException(status_code=404, detail="No active organization is configured for this receiving destination")
+    return {"organization_id": str(row["organization_id"]), "owner_user_id": str(row["owner_user_id"])}
+
+
+@contextmanager
+def tenant_database_scope(tenant: dict):
+    org_token = database_org_context.set(tenant["organization_id"])
+    auth_token = database_auth_context.set({"sub": tenant["owner_user_id"], "role": "authenticated"})
+    try:
+        yield
+    finally:
+        database_auth_context.reset(auth_token)
+        database_org_context.reset(org_token)
+
+
+def gmail_tenant_scope(account_email: str):
+    tenant = resolve_channel_tenant("gmail", "email", account_email)
+    return tenant_database_scope(tenant)
+
+
+def validate_production_configuration() -> None:
+    """Fail closed when a production process is missing required security settings."""
+    if settings.app_env != "production":
+        return
+
+    problems: list[str] = []
+    if database_engine.dialect != "postgresql":
+        problems.append("DATABASE_URL must connect to the Supabase PostgreSQL database")
+    if not settings.supabase_url or not settings.supabase_publishable_key:
+        problems.append("SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY are required for Supabase Auth")
+    if not settings.allowed_origins:
+        problems.append("CORS_ORIGINS must contain the deployed frontend origin")
+    for origin in settings.allowed_origins:
+        parsed = urlsplit(origin)
+        if (
+            parsed.scheme != "https"
+            or not parsed.netloc
+            or parsed.path not in {"", "/"}
+            or parsed.query
+            or parsed.fragment
+            or parsed.username
+            or parsed.password
+            or origin == "*"
+        ):
+            problems.append("CORS_ORIGINS must contain explicit HTTPS origins without paths, queries or credentials")
+            break
+    if twilio_provider.configured and not settings.production_base_url_valid:
+        problems.append("PUBLIC_BASE_URL must be the public HTTPS backend origin when Twilio is configured")
+    if settings.inbound_email_provider.lower() == "brevo" and len(settings.inbound_webhook_token or "") < 32:
+        problems.append("INBOUND_WEBHOOK_TOKEN must contain at least 32 characters when Brevo inbound is enabled")
+    if problems:
+        raise RuntimeError("Invalid production configuration: " + "; ".join(problems))
+
+
+def validate_production_database_schema() -> None:
+    """Detect missing tenant/delivery migrations before accepting production traffic."""
+    if settings.app_env != "production":
+        return
+    try:
+        with database_engine.connect() as conn:
+            state = conn.execute(
+                "SELECT "
+                "to_regclass('public.organizations') IS NOT NULL AS organizations_ready, "
+                "to_regclass('public.organization_members') IS NOT NULL AS memberships_ready, "
+                "to_regclass('public.organization_channel_endpoints') IS NOT NULL AS channel_routes_ready, "
+                "EXISTS (SELECT 1 FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = 'messages' "
+                "AND column_name = 'delivery_status') AS delivery_tracking_ready"
+            ).fetchone()
+    except Exception as exc:
+        raise RuntimeError("Could not verify the Supabase schema. Check DATABASE_URL and migrations 0004/0005.") from exc
+
+    missing = [
+        name for name, ready in (
+            ("organizations (migration 0004)", state.get("organizations_ready")),
+            ("organization_members (migration 0004)", state.get("memberships_ready")),
+            ("organization_channel_endpoints (migration 0005)", state.get("channel_routes_ready")),
+            ("messages.delivery_status (migration 0005)", state.get("delivery_tracking_ready")),
+        ) if not ready
+    ]
+    if missing:
+        raise RuntimeError("Required Supabase schema is missing: " + ", ".join(missing))
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    validate_production_configuration()
+    validate_production_database_schema()
     gmail_poller = None
     gmail_task = None
 
@@ -57,7 +180,7 @@ async def lifespan(app: FastAPI):
         settings.inbound_email_provider.lower() == "gmail"
         and settings.gmail_inbound_configured
     ):
-        gmail_poller = GmailInboxPoller(settings, handlers)
+        gmail_poller = GmailInboxPoller(settings, handlers, tenant_scope_factory=gmail_tenant_scope)
 
         gmail_task = asyncio.create_task(
             gmail_poller.run_forever(),
@@ -98,35 +221,13 @@ app = FastAPI(
     version="1.0.0",
     description="Shared multi-channel receptionist with four-agent orchestration, CRM demo, RAG and provider adapters.",
     lifespan=lifespan,
-    # The deployed MVP uses Render's application logs. Disable native FastAPI
-    # OpenTelemetry until a compatible provider/exporter is explicitly configured.
-    telemetry={
-        "tracing": False,
-        "metrics": False,
-        "logs": False,
-        "operation_spans": False,
-        "auto_configure": False,
-    },
 )
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        origin.strip()
-        for origin in os.getenv(
-            "ALLOWED_ORIGINS",
-            "http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173",
-        ).split(",")
-        if origin.strip()
-    ],
-    # Permit the canonical production hostname and only this Vercel project's
-    # deployment aliases. Do not broadly trust arbitrary *.vercel.app origins.
-    allow_origin_regex=(
-        r"^https://(?:elise-ai-frontend\.vercel\.app|"
-        r"elise-ai-frontend(?:-[a-z0-9]+)?-2023tahasayyed-4050s-projects\.vercel\.app)$"
-    ),
+    allow_origins=settings.allowed_origins,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
-    allow_headers=["*"],
+    allow_headers=["Authorization", "Content-Type", "X-Twilio-Signature", "X-Organization-ID"],
 )
 
 
@@ -141,6 +242,25 @@ async def root():
     }
 
 
+@app.get("/api/v1/organizations")
+async def list_my_organizations(claims: dict = Depends(require_authenticated_user)):
+    """Return only workspaces for which the signed-in Supabase user is an active member."""
+    auth_token = database_auth_context.set({"sub": claims["sub"], "role": "authenticated"})
+    try:
+        with database_engine.connect() as conn:
+            rows = conn.execute(
+                "SELECT o.id, o.name, o.slug, o.status, om.role "
+                "FROM public.organization_members om "
+                "JOIN public.organizations o ON o.id = om.organization_id "
+                "WHERE om.user_id = ? AND om.status = 'active' AND o.status = 'active' "
+                "ORDER BY o.created_at",
+                (claims["sub"],),
+            ).fetchall()
+        return {"items": rows}
+    finally:
+        database_auth_context.reset(auth_token)
+
+
 @app.get("/health")
 async def health():
     return {
@@ -152,116 +272,55 @@ async def health():
         "twilio_configured": twilio_provider.configured,
         "deepgram_configured": bool(settings.deepgram_api_key),
         "edge_tts_configured": bool(settings.edge_tts_voice),
-        "email_configured": bool(settings.email_provider_api_key and settings.email_from),
+        "email_configured": handlers.email.configured,
         "vector_embeddings_available": bool(getattr(knowledge_base, "embedding_available", False)),
     }
 
 
-@app.get("/crm", include_in_schema=False)
+@app.get("/crm", response_class=HTMLResponse)
 async def crm_dashboard():
-    # The legacy server-rendered CRM page cannot access the Supabase session
-    # stored by the Vercel frontend. Send users to the authenticated React CRM.
-    frontend_url = os.getenv("FRONTEND_URL", "https://elise-ai-frontend.vercel.app").strip().rstrip("/")
-    return RedirectResponse(url=f"{frontend_url}/dealer", status_code=307)
+    html_path = Path(__file__).parent / "templates" / "crm_dashboard.html"
+    return HTMLResponse(html_path.read_text(encoding="utf-8"))
 
 
 # Shared AI channel handlers: all three channels use the same graph and customer history.
 
 
-async def _handle_server_channel(channel: str, payload: InboundMessage, organization_id: str):
-    """Run a trusted public/provider event inside one server-resolved tenant."""
-    org_token = database_org_context.set(organization_id)
-    ingress_token = database_public_ingress_context.set(True)
+async def _handle_public_channel(channel: str, payload: InboundMessage):
+    """Bind a public portal enquiry to the exact active organization selected by its slug."""
+    slug = (payload.organization_slug or "").strip().lower()
+    if not slug:
+        raise HTTPException(status_code=422, detail="organization_slug is required for public enquiries")
+
+    # SQLite remains a single-tenant local demo only. Keep its one explicit demo
+    # slug working without creating a fake multi-tenant/RLS model in SQLite.
+    if database_engine.dialect != "postgresql":
+        if settings.app_env == "development" and slug == "elise-demo":
+            return await handlers.handle(channel, payload)
+        raise HTTPException(503, detail="Public organization routing requires Supabase PostgreSQL")
+
     try:
-        return await handlers.handle(channel, payload)
-    finally:
-        database_public_ingress_context.reset(ingress_token)
-        database_org_context.reset(org_token)
-
-
-def _valid_channel_sender(channel: str, sender: str) -> bool:
-    value = (sender or "").strip()
-    if channel == "email":
-        return bool(re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value))
-    digits = re.sub(r"\D", "", value)
-    return 7 <= len(digits) <= 15
-
-
-async def _handle_public_channel(
-    channel: str,
-    payload: InboundMessage,
-    *,
-    trusted_provider_event: bool = False,
-):
-    """Process a public enquiry only for a known, active tenant.
-
-    Customer-controlled browser IDs are never trusted. Provider event IDs are
-    retained only when this function is called by a token-authenticated webhook.
-    """
-    if not payload.organization_slug:
-        raise HTTPException(status_code=422, detail="organization_slug is required")
-    if not _valid_channel_sender(channel, payload.sender):
-        raise HTTPException(status_code=422, detail="A valid sender email or phone number is required")
-
-    with database_engine.connect() as conn:
-        organization = conn.execute(
-            "SELECT id, status FROM public.organizations WHERE slug = ?",
-            (payload.organization_slug,),
-        ).fetchone()
-    if not organization:
-        raise HTTPException(status_code=404, detail="Organization workspace not found")
-    if organization.get("status") != "active":
-        raise HTTPException(status_code=403, detail="This organization workspace is not active")
-
-    organization_id = str(organization["id"])
-    if payload.property_id:
-        # A property selector is context, not authority: verify it belongs to
-        # the tenant resolved from the public portal slug.
         with database_engine.connect() as conn:
-            selected = conn.execute(
-                "SELECT id FROM public.crm_properties WHERE id = ? AND organization_id = ?",
-                (payload.property_id, organization_id),
+            organization = conn.execute(
+                "SELECT id, owner_user_id, status FROM public.organizations WHERE slug = ? LIMIT 1",
+                (slug,),
             ).fetchone()
-        if not selected:
-            raise HTTPException(status_code=404, detail="Selected property was not found in this organization")
+    except Exception as exc:
+        logger.exception("Could not resolve public portal organization")
+        raise HTTPException(status_code=503, detail="Public portal is not ready. Check the Supabase schema and organization setup.") from exc
+    if not organization or organization.get("status") != "active" or not organization.get("owner_user_id"):
+        raise HTTPException(status_code=404, detail="Active organization workspace not found")
+    tenant = {
+        "organization_id": str(organization["id"]),
+        "owner_user_id": str(organization["owner_user_id"]),
+    }
+    with tenant_database_scope(tenant):
+        return await handlers.handle(channel, payload)
 
-    if trusted_provider_event:
-        safe_payload = payload.model_copy(update={
-            "customer_id": None,
-            "conversation_id": None,
-            "public_session_token": None,
-            "external_message_id": payload.external_message_id,
-        })
-        return await _handle_server_channel(channel, safe_payload, organization_id)
-
-    # Browser IDs are never trusted. An unguessable token is issued once and
-    # scoped to the tenant; only its SHA-256-derived customer key resumes the
-    # same anonymous browser conversation. Entered phone/email values never
-    # merge the visitor with another customer's verified identity.
-    session_token = payload.public_session_token or secrets.token_urlsafe(48)
-    customer_id = hashlib.sha256(
-        f"{organization_id}:{session_token}".encode("utf-8")
-    ).hexdigest()
-    org_context = database_org_context.set(organization_id)
-    ingress_context = database_public_ingress_context.set(True)
-    unverified_context = database_unverified_public_context.set(True)
-    try:
-        safe_payload = payload.model_copy(update={
-            "customer_id": customer_id,
-            "conversation_id": None,
-            "public_session_token": None,
-            "external_message_id": None,
-        })
-        result = await _handle_server_channel(channel, safe_payload, organization_id)
-        result["public_session_token"] = session_token
-        return result
-    finally:
-        database_unverified_public_context.reset(unverified_context)
-        database_public_ingress_context.reset(ingress_context)
-        database_org_context.reset(org_context)
 
 @app.post("/api/v1/channels/sms/inbound", response_model=InboundResponse)
-async def sms_inbound(payload: InboundMessage):
+async def sms_inbound(request: Request, payload: InboundMessage):
+    enforce_rate_limit(request, f"public-sms:{payload.organization_slug or 'missing'}", 20)
     try:
         return await _handle_public_channel("sms", payload)
     except ValueError as exc:
@@ -269,7 +328,8 @@ async def sms_inbound(payload: InboundMessage):
 
 
 @app.post("/api/v1/channels/email/inbound", response_model=InboundResponse)
-async def email_inbound(payload: InboundMessage):
+async def email_inbound(request: Request, payload: InboundMessage):
+    enforce_rate_limit(request, f"public-email:{payload.organization_slug or 'missing'}", 20)
     try:
         return await _handle_public_channel("email", payload)
     except ValueError as exc:
@@ -277,7 +337,8 @@ async def email_inbound(payload: InboundMessage):
 
 
 @app.post("/api/v1/channels/voice/transcript", response_model=InboundResponse)
-async def voice_transcript(payload: InboundMessage):
+async def voice_transcript(request: Request, payload: InboundMessage):
+    enforce_rate_limit(request, f"public-voice-transcript:{payload.organization_slug or 'missing'}", 10)
     try:
         return await _handle_public_channel("voice", payload)
     except ValueError as exc:
@@ -285,7 +346,8 @@ async def voice_transcript(payload: InboundMessage):
 
 
 @app.post("/api/v1/channels/voice/transcribe")
-async def voice_transcribe(file: UploadFile = File(...)):
+async def voice_transcribe(request: Request, file: UploadFile = File(...)):
+    enforce_rate_limit(request, "voice-transcription", 10)
     allowed = {"audio/wav", "audio/x-wav", "audio/mpeg", "audio/mp3", "audio/mp4", "audio/webm", "audio/ogg", "application/octet-stream"}
     if file.content_type and file.content_type not in allowed:
         raise HTTPException(status_code=415, detail="Unsupported audio content type")
@@ -294,10 +356,9 @@ async def voice_transcribe(file: UploadFile = File(...)):
         raise HTTPException(status_code=413, detail="Audio must be non-empty and no larger than 25 MB")
     try:
         return await deepgram_provider.transcribe(content, file.content_type or "application/octet-stream")
-    except ProviderConfigurationError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Speech transcription failed: {exc}") from exc
+        logger.exception("Deepgram transcription request failed")
+        raise HTTPException(status_code=502, detail="Speech transcription failed. Check the Deepgram configuration and server logs.") from exc
 
 
 @app.get("/api/v1/voice/audio/{audio_id}")
@@ -417,13 +478,16 @@ async def knowledge_search(q: str = Query(..., min_length=2, max_length=1000), t
     return {"query": q, "results": knowledge_base.retrieve(q, top_k=top_k)}
 
 
-# Twilio webhook. Signature validation is mandatory whenever the provider is configured.
+# Twilio webhook. Reject unsigned requests and resolve the called number to one tenant.
 @app.post("/api/v1/webhooks/twilio/sms")
 async def twilio_sms_webhook(request: Request):
+    if not twilio_provider.configured or not settings.twilio_auth_token:
+        raise HTTPException(status_code=503, detail="Twilio webhook is not configured on the server")
+    if settings.app_env == "production" and not settings.production_base_url_valid:
+        raise HTTPException(status_code=503, detail="Set PUBLIC_BASE_URL to the public HTTPS backend origin before enabling Twilio webhooks")
+
     form = await request.form()
     data = {key: str(value) for key, value in form.items()}
-    if not settings.twilio_auth_token:
-        raise HTTPException(status_code=503, detail="Twilio webhook is disabled until TWILIO_AUTH_TOKEN is configured")
     signature = request.headers.get("X-Twilio-Signature")
     if settings.public_base_url:
         webhook_url = settings.public_base_url.rstrip("/") + request.url.path
@@ -433,86 +497,78 @@ async def twilio_sms_webhook(request: Request):
         webhook_url = str(request.url)
     if not twilio_provider.validate_webhook(webhook_url, data, signature):
         raise HTTPException(status_code=403, detail="Invalid Twilio webhook signature")
-    sender = data.get("From", "")
-    body = data.get("Body", "")
-    if not sender or not body or not _valid_channel_sender("sms", sender):
-        raise HTTPException(status_code=422, detail="Twilio webhook is missing a valid From number or Body")
+
+    sender = data.get("From", "").strip()
+    recipient = data.get("To", "").strip()
+    body = data.get("Body", "").strip()
+    if not sender or not recipient or not body:
+        raise HTTPException(status_code=422, detail="Twilio webhook is missing From, To or Body")
+
+    tenant = resolve_channel_tenant("twilio", "sms", recipient)
     payload = InboundMessage(sender=sender, text=body, external_message_id=data.get("MessageSid"))
-    result = await _handle_server_channel("sms", payload, DEFAULT_ORGANIZATION_ID)
-    # External SMS delivery is handled by the opt-in Twilio REST adapter; return valid empty TwiML.
+    with tenant_database_scope(tenant):
+        result = await handlers.handle("sms", payload)
+    delivery = result.get("delivery")
+    if isinstance(delivery, dict) and delivery.get("status") == "failed":
+        # A 5xx response allows a configured Twilio webhook retry policy to retry this event.
+        raise HTTPException(status_code=503, detail="ELISE could not deliver the SMS reply; retry is required")
     return Response(content="<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response></Response>", media_type="application/xml")
 
 
 @app.post("/api/v1/webhooks/email/inbound", response_model=InboundResponse)
-async def email_webhook(payload: InboundMessage, authorization: str | None = Header(default=None)):
-    if not settings.inbound_webhook_token:
-        raise HTTPException(status_code=503, detail="Inbound email webhook is disabled until INBOUND_WEBHOOK_TOKEN is configured")
-    expected = f"Bearer {settings.inbound_webhook_token}"
-    if not hmac.compare_digest(authorization or "", expected):
-        raise HTTPException(status_code=403, detail="Invalid inbound email webhook token")
-    return await _handle_public_channel("email", payload, trusted_provider_event=True)
-
-
-@app.post("/api/v1/webhooks/brevo/inbound")
-async def brevo_inbound_webhook(request: Request):
-    # Require a secret token for every inbound webhook request.
-    token = settings.inbound_webhook_token
-
-    if not token:
-        raise HTTPException(
-            status_code=503,
-            detail="INBOUND_WEBHOOK_TOKEN is not configured"
-        )
-
+async def email_webhook(request: Request, payload: InboundMessage):
+    token = settings.inbound_webhook_token or ""
     authorization = request.headers.get("Authorization", "")
-    expected = f"Bearer {token}"
+    if len(token) < 32 or not hmac.compare_digest(authorization, f"Bearer {token}"):
+        raise HTTPException(status_code=403, detail="Invalid or unconfigured inbound webhook token")
+    return await _handle_public_channel("email", payload)
 
-    if not hmac.compare_digest(authorization, expected):
-        raise HTTPException(
-            status_code=403,
-            detail="Invalid Brevo webhook token"
-        )
+
+async def _process_brevo_inbound(request: Request, supplied_token: str):
+    token = settings.inbound_webhook_token or ""
+    if len(token) < 32 or not hmac.compare_digest(supplied_token, token):
+        raise HTTPException(status_code=403, detail="Invalid or unconfigured Brevo webhook token")
 
     try:
         data = await request.json()
     except Exception as exc:
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid JSON payload"
-        ) from exc
+        raise HTTPException(status_code=400, detail="Invalid JSON payload") from exc
 
     items = data.get("items") if isinstance(data, dict) else None
-
     if not isinstance(items, list) or not items:
-        raise HTTPException(
-            status_code=422,
-            detail="Brevo payload must contain a non-empty items array"
-        )
+        raise HTTPException(status_code=422, detail="Brevo payload must contain a non-empty items array")
 
     results = []
     skipped = 0
-
     for item in items:
         if not isinstance(item, dict):
             skipped += 1
             continue
-
         sender_data = item.get("From") or {}
-        sender = sender_data.get("Address")
-
-        message_text = (
-            item.get("ExtractedMarkdownMessage")
-            or item.get("RawTextBody")
-            or ""
-        )
-
-        # Fallback if the sender supplied only HTML content.
+        sender = sender_data.get("Address") if isinstance(sender_data, dict) else None
+        recipients = []
+        for mailbox in item.get("To") or []:
+            if isinstance(mailbox, dict) and mailbox.get("Address"):
+                recipients.append(mailbox["Address"])
+        for recipient in item.get("Recipients") or []:
+            if isinstance(recipient, str):
+                recipients.append(recipient)
+        message_text = item.get("ExtractedMarkdownMessage") or item.get("RawTextBody") or ""
         if not message_text and item.get("RawHtmlBody"):
-            message_text = unescape(
-                re.sub(r"<[^>]+>", " ", item["RawHtmlBody"])
-            )
+            message_text = unescape(re.sub(r"<[^>]+>", " ", item["RawHtmlBody"]))
+        if not sender or not message_text.strip() or not recipients:
+            skipped += 1
+            continue
 
-        if not sender or not message_text.strip():
+        tenant = None
+        for recipient in recipients:
+            try:
+                tenant = resolve_channel_tenant("brevo", "email", recipient)
+                break
+            except HTTPException as exc:
+                if exc.status_code not in {404, 422}:
+                    raise
+        if tenant is None:
             skipped += 1
             continue
 
@@ -520,54 +576,40 @@ async def brevo_inbound_webhook(request: Request):
             sender=sender,
             display_name=sender_data.get("Name"),
             subject=item.get("Subject"),
-            text=message_text.strip(),
+            text=message_text.strip()[:12000],
             external_message_id=item.get("MessageId"),
         )
-
-        if not _valid_channel_sender("email", sender):
-            skipped += 1
-            continue
-
-        # Provider account currently maps to the default tenant. Configure an
-        # explicit account-to-tenant mapping before enabling multiple dealers.
-        result = await _handle_server_channel("email", inbound_message, DEFAULT_ORGANIZATION_ID)
-
+        with tenant_database_scope(tenant):
+            result = await handlers.handle("email", inbound_message)
+        delivery = result.get("delivery")
+        if isinstance(delivery, dict) and delivery.get("status") == "failed":
+            raise HTTPException(status_code=503, detail="ELISE could not deliver the email reply; retry is required")
         results.append({
             "message_id": item.get("MessageId"),
             "customer_id": result["customer_id"],
             "conversation_id": result["conversation_id"],
             "intent": result["intent"],
-            "delivery": result["delivery"],
+            "delivery": delivery,
         })
 
     if not results:
-        raise HTTPException(
-            status_code=422,
-            detail="No valid inbound emails found in the payload"
-        )
+        raise HTTPException(status_code=422, detail="No valid inbound emails matched a configured organization")
+    return {"status": "processed", "processed": len(results), "skipped": skipped, "results": results}
 
-    return {
-        "status": "processed",
-        "processed": len(results),
-        "skipped": skipped,
-        "results": results,
-    }
 
-# Authenticated user and tenant context for the dealer console.
-@app.get("/api/v1/auth/me")
-async def auth_me(_member: dict = Depends(require_org_member)):
-    return {
-        "user": {
-            "id": _member["sub"],
-            "email": _member.get("email"),
-        },
-        "organization": {
-            "id": str(_member["organization_id"]),
-            "name": _member["organization_name"],
-            "role": _member["organization_role"],
-        },
-    }
+@app.post("/api/v1/webhooks/brevo/inbound/{webhook_token}")
+async def brevo_inbound_webhook(request: Request, webhook_token: str):
+    return await _process_brevo_inbound(request, webhook_token)
 
+
+@app.post("/api/v1/webhooks/brevo/inbound")
+async def brevo_inbound_webhook_legacy(request: Request):
+    # Kept for installations that explicitly configure an Authorization header.
+    authorization = request.headers.get("Authorization", "")
+    prefix = "Bearer "
+    if not authorization.startswith(prefix):
+        raise HTTPException(status_code=403, detail="Configure the Brevo webhook URL with its secret path token")
+    return await _process_brevo_inbound(request, authorization[len(prefix):])
 
 # CRM dashboard and APIs.
 @app.get("/api/v1/crm/dashboard")
@@ -664,8 +706,26 @@ async def crm_update_lead(customer_id: str, payload: LeadUpdate, _member: dict =
 
 
 @app.get("/api/v1/public/properties")
-async def public_properties(organization_slug: str = Query("legacy-elise", min_length=2, max_length=120)):
+async def public_properties(organization_slug: str = Query("elise-demo", min_length=2, max_length=120)):
     """Public listing data for the selected dealer landing page; only available units are exposed."""
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,118}[a-z0-9]", organization_slug.lower()):
+        raise HTTPException(status_code=422, detail="Invalid organization slug")
+    if database_engine.dialect != "postgresql":
+        if settings.app_env == "development" and organization_slug.lower() == "elise-demo":
+            items = []
+            for property_item in crm.list_properties():
+                available_units = [
+                    unit for unit in property_item.get("units", [])
+                    if unit.get("availability") == "available"
+                ]
+                if available_units:
+                    items.append({
+                        **property_item,
+                        "units": available_units,
+                        "available_units": len(available_units),
+                    })
+            return {"items": items}
+        raise HTTPException(503, detail="Public listing routing requires Supabase PostgreSQL")
     with database_engine.connect() as conn:
         org = conn.execute("SELECT id FROM public.organizations WHERE slug = ?", (organization_slug,)).fetchone()
         if not org:
@@ -693,33 +753,6 @@ async def crm_properties(_member: dict = Depends(require_org_member)):
     return {"items": crm.list_properties()}
 
 
-@app.post("/api/v1/crm/properties", status_code=201)
-async def crm_create_property(
-    payload: PropertyCreate,
-    _member: dict = Depends(require_roles("owner", "admin", "manager")),
-):
-    try:
-        return crm.create_property(payload.model_dump())
-    except Exception as exc:
-        logging.getLogger("uvicorn.error").exception("Could not create CRM property")
-        raise HTTPException(status_code=500, detail="Could not create property") from exc
-
-
-@app.post("/api/v1/crm/properties/{property_id}/units", status_code=201)
-async def crm_create_property_unit(
-    property_id: str,
-    payload: UnitCreate,
-    _member: dict = Depends(require_roles("owner", "admin", "manager")),
-):
-    try:
-        result = crm.create_unit(property_id, payload.model_dump())
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    if not result:
-        raise HTTPException(status_code=404, detail="Property not found in your organization")
-    return result
-
-
 @app.get("/api/v1/crm/appointments")
 async def crm_appointments(status: str | None = None, _member: dict = Depends(require_org_member)):
     return {"items": crm.list_appointments(status=status)}
@@ -743,6 +776,6 @@ async def integrations_status(_member: dict = Depends(require_org_member)):
         "calendar": {"configured": calendar_adapter.configured, "provider": settings.calendar_provider or "local"},
         "property_crm": {"configured": bool(settings.crm_base_url and settings.crm_api_key)},
         "redis": {"configured": bool(settings.redis_url)},
-        "email": {"provider": settings.email_provider, "configured": bool(settings.email_provider_api_key and settings.email_from)},
+        "email": {"provider": settings.email_provider, "configured": handlers.email.configured},
         "outbound_delivery_enabled": settings.auto_send_messages,
     }

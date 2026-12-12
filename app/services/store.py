@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from app.services.db import DatabaseEngine, ManagedConnection, database_unverified_public_context
+from app.services.db import DatabaseEngine, ManagedConnection
 
 
 def utc_now() -> str:
@@ -57,6 +57,10 @@ class ConversationStore:
                     body TEXT NOT NULL,
                     subject TEXT,
                     external_message_id TEXT,
+                    delivery_status TEXT NOT NULL DEFAULT 'not_applicable',
+                    provider_message_id TEXT,
+                    delivery_error TEXT,
+                    delivery_attempts INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_messages_conversation_created
@@ -75,6 +79,17 @@ class ConversationStore:
                 );
                 """
             )
+            # Add delivery tracking to existing local databases without discarding messages.
+            if self.database_engine.dialect == "sqlite":
+                message_columns = {row["name"] for row in conn.execute("PRAGMA table_info(messages)").fetchall()}
+                if "delivery_status" not in message_columns:
+                    conn.execute("ALTER TABLE messages ADD COLUMN delivery_status TEXT NOT NULL DEFAULT 'not_applicable'")
+                if "provider_message_id" not in message_columns:
+                    conn.execute("ALTER TABLE messages ADD COLUMN provider_message_id TEXT")
+                if "delivery_error" not in message_columns:
+                    conn.execute("ALTER TABLE messages ADD COLUMN delivery_error TEXT")
+                if "delivery_attempts" not in message_columns:
+                    conn.execute("ALTER TABLE messages ADD COLUMN delivery_attempts INTEGER NOT NULL DEFAULT 0")
             # Forward-compatible upgrade for databases created by the earlier starter.
             if self.database_engine.dialect == "sqlite":
                 columns = {row["name"] for row in conn.execute("PRAGMA table_info(appointments)").fetchall()}
@@ -121,10 +136,6 @@ class ConversationStore:
                 row = conn.execute("SELECT id FROM customers WHERE id = ?", (customer_id,)).fetchone()
                 if not row:
                     conn.execute("INSERT INTO customers(id, display_name, created_at) VALUES(?,?,?)", (customer_id, display_name, utc_now()))
-                if database_unverified_public_context.get():
-                    # Public session token is the identity key. Never attach an
-                    # unverified phone/email to a customer's verified contact index.
-                    return customer_id
                 existing = conn.execute("SELECT customer_id FROM contact_points WHERE value_normalized = ?", (normalized,)).fetchone()
                 if existing and existing["customer_id"] != customer_id:
                     raise ValueError("This contact is already linked to a different customer")
@@ -133,11 +144,6 @@ class ConversationStore:
                     (str(uuid.uuid4()), customer_id, contact_type, normalized, utc_now()),
                 )
                 return customer_id
-
-            if database_unverified_public_context.get():
-                new_id, now = str(uuid.uuid4()), utc_now()
-                conn.execute("INSERT INTO customers(id, display_name, created_at) VALUES(?,?,?)", (new_id, display_name, now))
-                return new_id
 
             row = conn.execute("SELECT customer_id FROM contact_points WHERE value_normalized = ?", (normalized,)).fetchone()
             if row:
@@ -176,12 +182,21 @@ class ConversationStore:
             conn.execute("INSERT INTO conversations(id, customer_id, status, created_at, updated_at) VALUES(?,?,'open',?,?)", (new_id, customer_id, now, now))
             return new_id
 
-    def add_message(self, conversation_id: str, channel: str, direction: str, body: str, subject: str | None = None, external_message_id: str | None = None) -> str:
+    def add_message(
+        self,
+        conversation_id: str,
+        channel: str,
+        direction: str,
+        body: str,
+        subject: str | None = None,
+        external_message_id: str | None = None,
+        delivery_status: str = "not_applicable",
+    ) -> str:
         message_id, now = str(uuid.uuid4()), utc_now()
         with self.connect() as conn:
             conn.execute(
-                "INSERT OR IGNORE INTO messages(id, conversation_id, channel, direction, body, subject, external_message_id, created_at) VALUES(?,?,?,?,?,?,?,?)",
-                (message_id, conversation_id, channel, direction, body, subject, external_message_id, now),
+                "INSERT OR IGNORE INTO messages(id, conversation_id, channel, direction, body, subject, external_message_id, delivery_status, created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                (message_id, conversation_id, channel, direction, body, subject, external_message_id, delivery_status, now),
             )
             if external_message_id:
                 existing = conn.execute("SELECT id FROM messages WHERE external_message_id = ?", (external_message_id,)).fetchone()
@@ -190,6 +205,32 @@ class ConversationStore:
             conn.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (now, conversation_id))
         return message_id
 
+
+    def get_last_outbound_message(self, conversation_id: str) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            return conn.execute(
+                "SELECT id, body, delivery_status, provider_message_id, delivery_error, delivery_attempts "
+                "FROM messages WHERE conversation_id = ? AND direction = 'outbound' "
+                "ORDER BY created_at DESC LIMIT 1",
+                (conversation_id,),
+            ).fetchone()
+
+    def update_message_delivery(
+        self,
+        message_id: str,
+        status: str,
+        provider_message_id: str | None = None,
+        error: str | None = None,
+    ) -> None:
+        allowed = {"pending", "sent", "failed", "disabled", "ready"}
+        if status not in allowed:
+            raise ValueError("Unsupported delivery status")
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE messages SET delivery_status = ?, provider_message_id = COALESCE(?, provider_message_id), "
+                "delivery_error = ?, delivery_attempts = delivery_attempts + 1 WHERE id = ? AND direction = 'outbound'",
+                (status, provider_message_id, error, message_id),
+            )
 
     def add_message_once(
         self,

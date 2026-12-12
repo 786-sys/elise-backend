@@ -1,12 +1,10 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase.js';
 import { useAuth } from './AuthProvider.jsx';
 import Brand from '../components/Brand.jsx';
 
 export default function AuthPage() {
   const { configured } = useAuth();
-  const navigate = useNavigate();
   const [mode, setMode] = useState('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -20,18 +18,13 @@ export default function AuthPage() {
       if (mode === 'signup') {
         const { data, error } = await supabase.auth.signUp({ email, password, options: { data: { organization_name: organization || `${email.split('@')[0]}'s workspace` }, emailRedirectTo: `${window.location.origin}/dealer` } });
         if (error) throw error;
-        if (data.session) {
-          navigate('/dealer', { replace: true });
-          return;
-        }
-        setMessage('Account created. Check your email to confirm your address, then sign in.');
+        setMessage(data.session ? 'Account created. Opening your workspace…' : 'Account created. Check your email to confirm your address, then sign in.');
       } else if (mode === 'reset') {
         const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${window.location.origin}/reset-password` });
         if (error) throw error; setMessage('Password reset email sent.');
       } else {
         const { error } = await supabase.auth.signInWithPassword({ email, password });
         if (error) throw error;
-        navigate('/dealer', { replace: true });
       }
     } catch (error) { setMessage(error.message || 'Authentication failed.'); } finally { setBusy(false); }
   }

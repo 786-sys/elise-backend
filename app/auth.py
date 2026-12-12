@@ -7,7 +7,7 @@ from typing import Any
 import httpx
 import jwt
 from jwt import PyJWKClient
-from fastapi import Depends, HTTPException
+from fastapi import Depends, Header, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from app.config import get_settings
 from app.services.db import database_auth_context, database_org_context
@@ -46,32 +46,70 @@ def _verify_access_token(token: str) -> dict[str, Any]:
     except Exception as exc:
         raise HTTPException(401, "Invalid or expired Supabase access token") from exc
 
-async def require_org_member(credentials: HTTPAuthorizationCredentials | None = Depends(_bearer)):
+async def require_authenticated_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
+):
     if credentials is None or not credentials.credentials:
         raise HTTPException(401, "Sign in is required", headers={"WWW-Authenticate": "Bearer"})
-    claims = _verify_access_token(credentials.credentials)
+    return _verify_access_token(credentials.credentials)
+
+
+async def require_org_member(
+    claims: dict = Depends(require_authenticated_user),
+    x_organization_id: str | None = Header(default=None, alias="X-Organization-ID"),
+):
+    # This guard also makes direct unit invocation fail closed without depending on FastAPI injection.
+    if not claims or not claims.get("sub"):
+        raise HTTPException(401, "Sign in is required", headers={"WWW-Authenticate": "Bearer"})
     from app.main import database_engine
     if database_engine.dialect != "postgresql":
         raise HTTPException(503, "Organization authentication requires DATABASE_URL connected to Supabase PostgreSQL; SQLite is local-demo only")
-    with database_engine.connect() as conn:
-        membership = conn.execute(
-            "SELECT om.organization_id, om.role, om.status, o.name AS organization_name "
-            "FROM public.organization_members om JOIN public.organizations o ON o.id = om.organization_id "
-            "WHERE om.user_id = ? AND om.status = 'active' ORDER BY om.created_at LIMIT 1",
-            (claims["sub"],),
-        ).fetchone()
-    if not membership:
-        raise HTTPException(403, "Your account is not a member of an active Elise organization. Ask an organization owner for an invitation.")
-    context = {"sub": claims["sub"], "role": "authenticated", "organization_id": membership["organization_id"]}
-    # Bind both the verified Supabase identity and the selected tenant to this request.
-    # The database adapter applies these as transaction-local settings for every query.
-    org_token = database_org_context.set(str(membership["organization_id"]))
-    auth_token = database_auth_context.set(context)
+
+    # Establish the verified user identity before reading memberships. The RLS policy
+    # on organization_members intentionally permits a user to read their own memberships.
+    auth_context = {"sub": claims["sub"], "role": "authenticated"}
+    auth_token = database_auth_context.set(auth_context)
+    org_token = None
     try:
-        yield {**claims, "organization_id": membership["organization_id"], "organization_role": membership["role"], "organization_name": membership["organization_name"]}
+        with database_engine.connect() as conn:
+            memberships = conn.execute(
+                "SELECT om.organization_id, om.role, om.status, o.name AS organization_name, o.slug "
+                "FROM public.organization_members om "
+                "JOIN public.organizations o ON o.id = om.organization_id "
+                "WHERE om.user_id = ? AND om.status = 'active' ORDER BY om.created_at",
+                (claims["sub"],),
+            ).fetchall()
+
+        if not memberships:
+            raise HTTPException(403, "Your account is not a member of an active Elise organization. Ask an organization owner for an invitation.")
+
+        if x_organization_id:
+            membership = next(
+                (item for item in memberships if str(item["organization_id"]) == x_organization_id),
+                None,
+            )
+            if membership is None:
+                raise HTTPException(403, "You are not an active member of the selected organization.")
+        elif len(memberships) == 1:
+            membership = memberships[0]
+        else:
+            raise HTTPException(
+                409,
+                "Your account belongs to multiple organizations. Select one and send its ID in the X-Organization-ID header.",
+            )
+
+        org_token = database_org_context.set(str(membership["organization_id"]))
+        yield {
+            **claims,
+            "organization_id": membership["organization_id"],
+            "organization_role": membership["role"],
+            "organization_name": membership["organization_name"],
+            "organization_slug": membership["slug"],
+        }
     finally:
+        if org_token is not None:
+            database_org_context.reset(org_token)
         database_auth_context.reset(auth_token)
-        database_org_context.reset(org_token)
 
 
 

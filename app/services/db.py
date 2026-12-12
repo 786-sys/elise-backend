@@ -6,22 +6,16 @@ sqlite-style qmark placeholders while using psycopg 3 for PostgreSQL.
 """
 from __future__ import annotations
 
-import re
-from contextvars import ContextVar
 import json
+import re
+import sqlite3
+from contextlib import contextmanager
+from contextvars import ContextVar
+from pathlib import Path
+from typing import Any, Iterable, Sequence
 
 database_auth_context: ContextVar[dict | None] = ContextVar("database_auth_context", default=None)
 database_org_context: ContextVar[str | None] = ContextVar("database_org_context", default=None)
-database_public_ingress_context: ContextVar[bool] = ContextVar("database_public_ingress_context", default=False)
-# Anonymous website enquiries use an opaque per-browser token; sender values must
-# not be used to merge them into an existing verified customer identity.
-database_unverified_public_context: ContextVar[bool] = ContextVar("database_unverified_public_context", default=False)
-import shutil
-import sqlite3
-from contextlib import contextmanager
-from pathlib import Path
-from typing import Any, Iterable, Sequence
-from urllib.parse import urlsplit, urlunsplit
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
@@ -58,8 +52,118 @@ class ManagedConnection:
             statement = re.sub(r"INSERT\s+OR\s+IGNORE\s+INTO", "INSERT INTO", statement, count=1, flags=re.I)
             if not re.search(r"\bON\s+CONFLICT\b", statement, re.I):
                 statement += " ON CONFLICT DO NOTHING"
-        # The application's SQL does not contain question marks inside literals.
-        return statement.replace("?", "%s")
+        # Convert qmark placeholders without changing question marks inside SQL
+        # string literals, quoted identifiers, comments, or dollar-quoted bodies.
+        output: list[str] = []
+        index = 0
+        state = "normal"
+        dollar_tag = ""
+        block_depth = 0
+        escape_string = False
+        while index < len(statement):
+            char = statement[index]
+            next_two = statement[index:index + 2]
+
+            if state == "normal":
+                if next_two == "--":
+                    output.append(next_two)
+                    index += 2
+                    state = "line_comment"
+                    continue
+                if next_two == "/*":
+                    output.append(next_two)
+                    index += 2
+                    state = "block_comment"
+                    block_depth = 1
+                    continue
+                if char == "'":
+                    output.append(char)
+                    previous_is_e = index > 0 and statement[index - 1] in "eE"
+                    e_has_word_boundary = index < 2 or not (statement[index - 2].isalnum() or statement[index - 2] == "_")
+                    escape_string = previous_is_e and e_has_word_boundary
+                    index += 1
+                    state = "single_quote"
+                    continue
+                if char == '"':
+                    output.append(char)
+                    index += 1
+                    state = "double_quote"
+                    continue
+                if char == "$":
+                    match = re.match(r"\$([A-Za-z_][A-Za-z0-9_]*)?\$", statement[index:])
+                    if match:
+                        dollar_tag = match.group(0)
+                        output.append(dollar_tag)
+                        index += len(dollar_tag)
+                        state = "dollar_quote"
+                        continue
+                if char == "?":
+                    output.append("%s")
+                else:
+                    output.append(char)
+                index += 1
+                continue
+
+            if state == "single_quote":
+                output.append(char)
+                index += 1
+                if char == "'":
+                    if index < len(statement) and statement[index] == "'":
+                        output.append(statement[index])
+                        index += 1
+                    else:
+                        state = "normal"
+                elif char == "\\" and escape_string and index < len(statement):
+                    # Backslash escapes are active in PostgreSQL E'...'-strings.
+                    output.append(statement[index])
+                    index += 1
+                continue
+
+            if state == "double_quote":
+                output.append(char)
+                index += 1
+                if char == '"':
+                    if index < len(statement) and statement[index] == '"':
+                        output.append(statement[index])
+                        index += 1
+                    else:
+                        state = "normal"
+                continue
+
+            if state == "line_comment":
+                output.append(char)
+                index += 1
+                if char == "\n":
+                    state = "normal"
+                continue
+
+            if state == "block_comment":
+                if next_two == "/*":
+                    output.append(next_two)
+                    index += 2
+                    block_depth += 1
+                elif next_two == "*/":
+                    output.append(next_two)
+                    index += 2
+                    block_depth -= 1
+                    if block_depth == 0:
+                        state = "normal"
+                else:
+                    output.append(char)
+                    index += 1
+                continue
+
+            if state == "dollar_quote":
+                if statement.startswith(dollar_tag, index):
+                    output.append(dollar_tag)
+                    index += len(dollar_tag)
+                    state = "normal"
+                else:
+                    output.append(char)
+                    index += 1
+                continue
+
+        return "".join(output)
 
     def execute(self, sql: str, params: Sequence[Any] | None = None) -> ResultAdapter:
         statement = sql.strip()
@@ -148,12 +252,8 @@ class DatabaseEngine:
         if self.dialect == "postgresql":
             org_id = database_org_context.get()
             if org_id:
-                # Public portal/provider ingress runs as the restricted authenticated
-                # role and is admitted only by tenant-scoped ingress RLS policies.
                 raw.exec_driver_sql("SET LOCAL ROLE authenticated")
                 raw.exec_driver_sql("SELECT set_config('app.current_organization_id', %s, true)", (org_id,))
-                if database_public_ingress_context.get():
-                    raw.exec_driver_sql("SELECT set_config('app.public_ingress', 'true', true)")
             if context:
                 # Apply caller identity so PostgreSQL RLS evaluates auth.uid() on every query.
                 raw.exec_driver_sql("SET LOCAL ROLE authenticated")

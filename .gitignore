@@ -7,6 +7,8 @@ __pycache__/
 
 # Secrets and local runtime data
 .env
+.env.*
+!.env.example
 *.db
 *.db-shm
 *.db-wal
@@ -16,7 +18,6 @@ data/knowledge_base/*
 !data/knowledge_base/property_faq.example.md
 
 credentials.json
-generate_gmail_token.py
 token.json
 
 # Gmail polling state and local audio test artifacts
